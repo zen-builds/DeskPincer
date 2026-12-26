@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   # Tries the builds when packaging changes, without publishing anything.
   pull_request:
-    paths: ['.github/workflows/release.yml', 'scripts/**']
+    paths: ['.github/workflows/release.yml', 'scripts/**', 'icons/**', 'build.rs']
 permissions:
   contents: read
 jobs:
