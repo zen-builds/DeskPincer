@@ -1,6 +1,6 @@
 [package]
 name = "deskpincer"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 description = "Tell an AI what to do on your computer, and watch it happen."
 
@@ -68,6 +68,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Puts the icon into the .exe.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
 
 # JPEG encoding is painfully slow unoptimised.
 [profile.dev.package."*"]

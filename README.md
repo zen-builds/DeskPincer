@@ -319,4 +319,4 @@ gh secret set UPDATE_SIGNING_KEY --repo zen-builds/DeskPincer < ~/deskpincer-upd
 
 Commit `scripts/update-public-key.pem`. Keep the private key somewhere safe, such as a password manager, and never in the repository. Installed apps trust only this key: if it is lost, they cannot update themselves any more, and if it leaks, someone else could write their updates.
 
-The icons are drawn from `icons/mark.png` with `swift scripts/icon.swift icons`.
+The icons are drawn from `icons/mark.png` with `swift scripts/icon.swift icons`. `icons/icon.ico`, the icon of the Windows program, is `icons/icon.png` in the usual sizes from 16 to 256 pixels, so make it again when that changes.
