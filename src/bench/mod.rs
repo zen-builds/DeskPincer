@@ -423,6 +423,9 @@ impl Tools for Pretend {
                     return Ok(me.observe(way, picture, false, a.all));
                 };
                 let shot = me.shot.clone().ok_or_else(|| anyhow!("Look at the whole screen first."))?;
+                if !shot.contains(x, y) || w < 4.0 || h < 4.0 {
+                    bail!("That area is outside the screenshot.");
+                }
                 let (a, b) = (shot.to_screen(x, y), shot.to_screen((x + w).min(shot.width as f64), (y + h).min(shot.height as f64)));
                 let side = if way == Way::Before { 1440.0 } else { scene::picture_side(false) };
                 let zoomed = me.take(Rect::new(&a, &Size::new(b.x - a.x, b.y - a.y)), side, 2.0);
@@ -513,6 +516,8 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
     let mut stdin = child.stdin.take().unwrap();
     let mut requests = task.says.iter();
     let (mut said, mut total, mut limits, mut problem, mut cost) = (String::new(), Tokens::default(), String::new(), None, None);
+    // Claude Code names each answer, sometimes in several messages. The others report usage once for each.
+    let (mut answers, mut reports, mut model) = (std::collections::BTreeSet::new(), 0, None);
     let begun = Instant::now();
     let mut signals = wire.open();
     signals.extend(wire.prompt(requests.next().unwrap().to_string()));
@@ -523,7 +528,10 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
             match s {
                 Signal::Send(m) => writeln!(stdin, "{m}").unwrap(),
                 Signal::Say(t) => said = t,
-                Signal::Usage(Report::Total(t)) => total = t,
+                Signal::Usage(Report::Total(t)) => {
+                    reports += usize::from(t != total);
+                    total = t;
+                }
                 Signal::Usage(Report::Limits(l)) => limits = l.iter().map(|l| format!("{} {:.1}%", l.name, l.percent)).collect::<Vec<_>>().join(", "),
                 Signal::Done(None) => over = true,
                 Signal::Done(Some(why)) | Signal::Fatal(why) => {
@@ -548,6 +556,8 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
         };
         let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
         cost = m["total_cost_usd"].as_f64().or(cost);
+        model = m["model"].as_str().map(String::from).or(model);
+        answers.extend(m["message"]["id"].as_str().filter(|_| m["type"] == "assistant").map(String::from));
         signals = wire.receive(&m);
     }
     let ms = begun.elapsed().as_millis() as u64;
@@ -556,7 +566,7 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
     let _ = std::fs::remove_file(&socket);
     let inner = desk.inner.lock().unwrap();
     json!({"provider": provider.id(), "way": format!("{way:?}"), "task": task.name, "right": problem.is_none() && (task.right)(&inner.world, &said), "fresh": total.fresh, "cached": total.cached, "output": total.output,
-        "calls": inner.calls, "pictures": inner.pictures, "letters": inner.letters, "cost": cost, "ms": ms, "said": said, "problem": problem, "limits": limits})
+        "calls": inner.calls, "pictures": inner.pictures, "letters": inner.letters, "cost": cost, "ms": ms, "requests": if answers.is_empty() { reports } else { answers.len() }, "model": model, "said": said, "problem": problem, "limits": limits})
 }
 
 #[test]
@@ -582,11 +592,17 @@ fn measure() {
             }
         }
     }
-    println!("\n| Task | Way | Right | New input | From cache | Output | Tool calls | Pictures |\n| --- | --- | --- | --- | --- | --- | --- | --- |");
+    println!("\n| Task | Way | Right | New input | From cache | Output | Tool calls | Pictures | Requests | Median time | Time per request |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     let row = |name: &str, way: Way, rows: Vec<&Value>| {
         let mean = |key: &str| rows.iter().filter_map(|r| r[key].as_f64()).sum::<f64>() / rows.len().max(1) as f64;
         let right = rows.iter().filter(|r| r["right"] == true).count();
-        println!("| {name} | {way:?} | {right}/{} | {:.0} | {:.0} | {:.0} | {:.1} | {:.1} |", rows.len(), mean("fresh"), mean("cached"), mean("output"), mean("calls"), mean("pictures"));
+        let mut times: Vec<_> = rows.iter().filter_map(|r| r["ms"].as_f64()).map(|ms| ms / 1000.0).collect();
+        times.sort_by(f64::total_cmp);
+        let median = if times.is_empty() { 0.0 } else { (times[(times.len() - 1) / 2] + times[times.len() / 2]) / 2.0 };
+        println!(
+            "| {name} | {way:?} | {right}/{} | {:.0} | {:.0} | {:.0} | {:.1} | {:.1} | {:.1} | {median:.1} s | {:.1} s |",
+            rows.len(), mean("fresh"), mean("cached"), mean("output"), mean("calls"), mean("pictures"), mean("requests"), mean("ms") / 1000.0 / mean("requests").max(1.0)
+        );
     };
     for way in [Way::Before, Way::Normal, Way::Low] {
         let of = |task: Option<&str>| all.iter().filter(|r| r["way"] == format!("{way:?}") && task.is_none_or(|t| r["task"] == t)).collect::<Vec<_>>();
