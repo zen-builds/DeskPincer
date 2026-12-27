@@ -236,7 +236,24 @@ Averages of 18 runs for each column: six tasks, three times each, with Claude Co
 
 The tokens are what the provider reported and the calls, screenshots and results were counted. Only the cost is an estimate, made by Claude Code. The tasks are short, and real apps and longer work will differ.
 
-To repeat it, which uses real tokens but does not touch your screen:
+### Measuring speed
+
+The same six tasks, three times each, with version 0.6.1, Claude Code 2.1.358 and medium effort (low with Low Token Usage), December 2026. The time includes starting Claude Code, but not the short pauses that DeskPincer makes on a real desktop.
+
+|                            | Right results | Median time per task | Average time per task | Average time per request |
+| -------------------------- | ------------- | -------------------- | --------------------- | ------------------------ |
+| Sonnet 5.6                 | 18/18         | 7.1 s                | 7.8 s                 | 1.8 s                    |
+| Sonnet 5.6, Low Token Usage | 18/18        | 6.9 s                | 6.9 s                 | 1.6 s                    |
+| Haiku 5.5                  | 18/18         | 6.3 s                | 7.9 s                 | 1.7 s                    |
+| Haiku 5.5, Low Token Usage | 17/18         | 5.2 s                | 6.8 s                 | 1.5 s                    |
+
+Haiku was quicker at most tasks, but took longer than Sonnet over the one with the most steps. With so few runs, small differences may be chance.
+
+With an API key, DeskPincer keeps its connection open between requests since 0.6.1. In three rounds of 40 pairs of requests without a key, that saved a median of 33 to 35 ms per request with Anthropic, 28 to 52 ms with OpenAI and 119 to 131 ms with Google. `cargo test time_connections -- --ignored --nocapture` repeats this and costs nothing.
+
+### Repeating the measurements
+
+This uses real tokens but does not touch your screen:
 
 ```sh
 cargo build

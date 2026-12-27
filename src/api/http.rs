@@ -6,13 +6,16 @@ use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const LARGEST: u64 = 64_000_000;
 /// A model on this computer may first have to be loaded, and then thinks as slowly as it does.
 const PATIENCE: Duration = Duration::from_secs(900);
 const QUICK: Duration = Duration::from_secs(20);
+/// A kept connection that turns out to be closed says so well within this time.
+const STALE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, PartialEq)]
 pub enum Trouble {
@@ -95,7 +98,7 @@ pub fn tidy_address(provider: Provider, typed: &str, with_key: bool) -> Result<S
     Ok(address)
 }
 
-fn client(address: &str, patience: Duration) -> ureq::Agent {
+fn new_client(here: bool) -> ureq::Agent {
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
     let mut config = ureq::Agent::config_builder()
         .tls_config(tls)
@@ -103,13 +106,25 @@ fn client(address: &str, patience: Duration) -> ureq::Agent {
         // A redirect could take the key somewhere else.
         .max_redirects(0)
         .max_redirects_will_error(false)
-        .timeout_connect(Some(QUICK.min(patience)))
-        .timeout_global(Some(patience))
         .user_agent("DeskPincer");
-    if is_here(address) {
+    if here {
         config = config.proxy(None);
     }
     config.build().new_agent()
+}
+
+/// Shared, because it keeps connections open. Setting up a new one for each step takes time.
+fn client(address: &str) -> &'static ureq::Agent {
+    static HERE: OnceLock<ureq::Agent> = OnceLock::new();
+    static ELSEWHERE: OnceLock<ureq::Agent> = OnceLock::new();
+    let here = is_here(address);
+    if here { &HERE } else { &ELSEWHERE }.get_or_init(|| new_client(here))
+}
+
+/// Whether the other side closed the connection.
+fn hung_up(e: &ureq::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(e, ureq::Error::Io(e) if matches!(e.kind(), UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe | NotConnected))
 }
 
 fn reason(body: &str, status: u16) -> String {
@@ -125,7 +140,6 @@ fn send(reach: &Reach, path: &str, body: Option<&str>, patience: Duration) -> Re
     if reach.key.is_some() && url.starts_with("http://") && !is_here(&url) {
         return Err(Trouble::Unreachable("the address must start with https:// to protect your key".into()));
     }
-    let client = client(&url, patience);
     let mut headers = vec![];
     if let Some(key) = &reach.key {
         headers.push(if reach.provider == Provider::Anthropic { ("x-api-key", key.clone()) } else { ("authorization", format!("Bearer {key}")) });
@@ -134,9 +148,24 @@ fn send(reach: &Reach, path: &str, body: Option<&str>, patience: Duration) -> Re
         headers.push(("anthropic-version", "2023-06-01".into()));
         headers.push(("anthropic-beta", "compact-2026-01-12".into()));
     }
-    let answer = match body {
-        Some(body) => headers.iter().fold(client.post(&url), |r, (k, v)| r.header(*k, v)).header("content-type", "application/json").send(body),
-        None => headers.iter().fold(client.get(&url), |r, (k, v)| r.header(*k, v)).call(),
+    let once = |client: &ureq::Agent| {
+        let connect = Some(QUICK.min(patience));
+        match body {
+            Some(body) => {
+                let r = client.post(&url).config().timeout_connect(connect).timeout_global(Some(patience)).build();
+                headers.iter().fold(r, |r, (k, v)| r.header(*k, v)).header("content-type", "application/json").send(body)
+            }
+            None => {
+                let r = client.get(&url).config().timeout_connect(connect).timeout_global(Some(patience)).build();
+                headers.iter().fold(r, |r, (k, v)| r.header(*k, v)).call()
+            }
+        }
+    };
+    let begun = Instant::now();
+    let answer = match once(client(&url)) {
+        // The server may close a kept connection just as we use it. A new one settles that.
+        Err(e) if hung_up(&e) && begun.elapsed() < STALE => once(&new_client(is_here(&url))),
+        answer => answer,
     };
     let mut answer = answer.map_err(|e| Trouble::Unreachable(e.to_string()))?;
     let status = answer.status().as_u16();
@@ -212,7 +241,7 @@ pub fn ask(reach: &Reach, body: &str, gone: &AtomicBool) -> Result<Value, Troubl
 /// Whether Ollama is there. Quick, because it is asked whenever the menu opens.
 pub fn ollama_answers(address: &str) -> bool {
     let quick = Duration::from_millis(if is_here(address) { 700 } else { 2500 });
-    client(address, quick).get(format!("{address}/api/version")).call().is_ok_and(|a| a.status().is_success())
+    client(address).get(format!("{address}/api/version")).config().timeout_global(Some(quick)).build().call().is_ok_and(|a| a.status().is_success())
 }
 
 /// Ollama's own models that run on its servers. They always have their full size.
@@ -359,5 +388,81 @@ mod tests {
         assert_eq!(reason(r#"[{"error": {"message": "Bad"}}]"#, 400), "Bad");
         assert_eq!(reason(r#"{"error": "model not found"}"#, 404), "model not found");
         assert!(reason("", 500).contains("500"));
+    }
+
+    #[test]
+    fn connections_are_kept_and_a_closed_one_is_replaced() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let reach = Reach { provider: Provider::Custom, address: format!("http://{}", listener.local_addr().unwrap()), key: None, context: 0 };
+        let server = std::thread::spawn(move || {
+            // How many requests each connection brings. The first hangs up on its third instead of answering.
+            let mut brought = vec![];
+            for answers in [2, 1] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut requests = 0;
+                while requests <= answers {
+                    let (mut line, mut length) = (String::new(), 0);
+                    while reader.read_line(&mut line).unwrap() > 2 {
+                        if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                            length = n.trim().parse().unwrap();
+                        }
+                        line.clear();
+                    }
+                    reader.read_exact(&mut vec![0; length]).unwrap();
+                    requests += 1;
+                    if requests <= answers {
+                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{{}}").unwrap();
+                    }
+                    if answers == 1 {
+                        break;
+                    }
+                }
+                brought.push(requests);
+            }
+            brought
+        });
+        for _ in 0..3 {
+            assert_eq!(ask(&reach, "{}", &AtomicBool::new(false)), Ok(json!({})));
+        }
+        assert_eq!(server.join().unwrap(), [3, 1]);
+    }
+
+    /// What a kept connection saves. Without a key, so it costs nothing and gets no further than the door.
+    #[test]
+    #[ignore = "asks real services"]
+    fn time_connections() {
+        let of = |provider: Provider| {
+            move || {
+                let reach = Reach { provider, address: provider.usual_address().into(), key: None, context: 0 };
+                let url = format!("{}/models", reach.address);
+                let kept = new_client(false);
+                let time = |client: &ureq::Agent| {
+                    let begun = Instant::now();
+                    client.get(&url).call().unwrap().body_mut().read_to_string().unwrap();
+                    begun.elapsed().as_secs_f64() * 1000.0
+                };
+                time(&kept);
+                let mut pairs = vec![];
+                for n in 0..40 {
+                    // Taking turns at going first, so that neither gains from it.
+                    let first = (n % 2 == 0).then(|| time(&new_client(false)));
+                    let again = time(&kept);
+                    pairs.push((first.unwrap_or_else(|| time(&new_client(false))), again));
+                }
+                let median = |mut v: Vec<f64>| {
+                    v.sort_by(f64::total_cmp);
+                    (v[v.len() / 2 - 1] + v[v.len() / 2]) / 2.0
+                };
+                println!(
+                    "{}: new {:.0} ms, kept {:.0} ms, saved {:.0} ms (medians), quicker in {}/{}", provider.name(),
+                    median(pairs.iter().map(|p| p.0).collect()), median(pairs.iter().map(|p| p.1).collect()), median(pairs.iter().map(|p| p.0 - p.1).collect()),
+                    pairs.iter().filter(|p| p.1 < p.0).count(), pairs.len()
+                );
+            }
+        };
+        let all = [Provider::Anthropic, Provider::OpenAi, Provider::Google].map(|p| std::thread::spawn(of(p)));
+        all.into_iter().for_each(|t| t.join().unwrap());
     }
 }
