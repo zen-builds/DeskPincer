@@ -1,6 +1,6 @@
 //! State shared by the tools, the takeover watcher, the provider's process and the UI.
 
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::provider::Provider;
 use crate::usage::Usage;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -61,6 +61,8 @@ pub struct Control {
     pub low_tokens: AtomicBool,
     pub panel_has_keyboard: AtomicBool,
     pub panel_frame: Mutex<Option<Rect>>,
+    /// The same for the control panel, see `console.rs`.
+    pub console_frame: Mutex<Option<Rect>>,
     /// Counts the questions, to tell one from the next.
     question: AtomicU64,
     /// Counts the events that show progress, to notice when there is none.
@@ -86,11 +88,17 @@ impl Control {
             question: AtomicU64::new(0),
             panel_has_keyboard: AtomicBool::new(false),
             panel_frame: Mutex::new(None),
+            console_frame: Mutex::new(None),
             progress: AtomicU64::new(0),
             stopped: Mutex::new(None),
             answer: Mutex::new(None),
             sink: Box::new(sink),
         }
+    }
+
+    /// Whether one of our own windows is at this point.
+    pub fn is_ours(&self, p: &Point) -> bool {
+        [&self.panel_frame, &self.console_frame].iter().any(|f| f.lock().unwrap().is_some_and(|r| r.contains(p)))
     }
 
     pub fn emit(&self, e: Event) {

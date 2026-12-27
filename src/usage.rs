@@ -58,6 +58,8 @@ pub struct Usage {
     pub session: Option<Tokens>,
     pub task: Option<Tokens>,
     pub low: bool,
+    /// Said instead of the plan's limits by providers that have none, see `Provider::billing`.
+    pub billing: Option<&'static str>,
     /// The session's total when the task began.
     before: Tokens,
 }
@@ -71,7 +73,7 @@ fn short(n: u64) -> String {
     }
 }
 
-fn long(n: u64) -> String {
+pub fn long(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -83,7 +85,7 @@ fn long(n: u64) -> String {
     out
 }
 
-fn span(seconds: i64) -> String {
+pub fn span(seconds: i64) -> String {
     let minutes = (seconds + 59) / 60;
     match (minutes / 1440, minutes / 60 % 24, minutes % 60) {
         (0, 0, m) => format!("{m} min"),
@@ -93,7 +95,7 @@ fn span(seconds: i64) -> String {
     }
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -120,7 +122,7 @@ impl Usage {
         }
     }
 
-    fn context_percent(&self) -> Option<f64> {
+    pub fn context_percent(&self) -> Option<f64> {
         self.context.and_then(|(used, window)| window.map(|w| used as f64 * 100.0 / w as f64))
     }
 
@@ -152,8 +154,10 @@ impl Usage {
 
     fn details_at(&self, now: i64) -> String {
         let name = if self.provider.is_empty() { "The provider" } else { self.provider };
-        let mut out = String::from("### Usage\n\n**Plan limits**\n");
-        if self.limits.is_empty() {
+        let mut out = format!("### Usage\n\n**{}**\n", if self.billing.is_some() { "Cost" } else { "Plan limits" });
+        if let Some(billing) = self.billing {
+            out += &format!("{billing}\n");
+        } else if self.limits.is_empty() {
             out += &format!("{name} has not reported how much of your plan is used.\n");
         } else {
             for l in &self.limits {
@@ -179,7 +183,7 @@ impl Usage {
             }
             _ => out += &format!("{name} has not reported token counts.\n"),
         }
-        out += if self.low { "\nLow token usage is **on**. Turn it off in the icon's menu." } else { "\nTo use fewer, turn on **Low Token Usage** in the icon's menu." };
+        out += if self.low { "\nLow token usage is **on**. Turn it off in the control panel or the icon's menu." } else { "\nTo use fewer, turn on **Low Token Usage** in the control panel or the icon's menu." };
         out
     }
 }

@@ -3,6 +3,7 @@
 
 use super::permissions::{self, Access, Pane, PANES};
 use crate::agent::Agent;
+use crate::console::{self, Console};
 use crate::control::{Control, Event, Mark};
 use crate::history::{Entry, History, NOTHING_YET};
 use crate::markdown::{self, Kind};
@@ -41,7 +42,16 @@ thread_local! {
 }
 
 pub fn post(e: Event) {
-    on_ui(move |ui| ui.handle(e));
+    on_ui(move |ui| {
+        ui.console.note(&e);
+        ui.handle(e);
+        console::refresh(ui);
+    });
+}
+
+/// One of our windows moved, appeared or went away.
+pub fn publish_frames() {
+    UI.with(|ui| if let Some(ui) = ui.get() { ui.publish_frame() });
 }
 
 /// Runs something with the UI, from any thread.
@@ -64,7 +74,7 @@ define_class!(
     #[unsafe(super(NSPanel))]
     #[thread_kind = MainThreadOnly]
     #[name = "DeskPincerPanel"]
-    struct Panel;
+    pub(super) struct Panel;
 
     impl Panel {
         #[unsafe(method(canBecomeKeyWindow))]
@@ -74,7 +84,7 @@ define_class!(
     }
 );
 
-struct Links {
+pub(super) struct Links {
     agent: Arc<Agent>,
     ctl: Arc<Control>,
     settings: Arc<Mutex<Settings>>,
@@ -85,7 +95,7 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "DeskPincerController"]
     #[ivars = Links]
-    struct Controller;
+    pub(super) struct Controller;
 
     unsafe impl NSObjectProtocol for Controller {}
 
@@ -100,7 +110,17 @@ define_class!(
         }
         #[unsafe(method(windowDidMove:))]
         fn moved(&self, _: &NSNotification) {
-            UI.with(|ui| if let Some(ui) = ui.get() { ui.publish_frame() });
+            publish_frames();
+        }
+        #[unsafe(method(windowDidResize:))]
+        fn resized(&self, _: &NSNotification) {
+            publish_frames();
+        }
+        /// Only the control panel has a button for this. It stays around for the next time.
+        #[unsafe(method(windowShouldClose:))]
+        fn should_close(&self, _: &NSWindow) -> bool {
+            UI.with(|ui| if let Some(ui) = ui.get() { console::hide(ui) });
+            false
         }
     }
 
@@ -217,6 +237,17 @@ define_class!(
         fn history(&self, _: &AnyObject) {
             UI.with(|ui| if let Some(ui) = ui.get() { ui.toggle_history() });
         }
+        /// The icon: a click opens the control panel, a right click the menu.
+        #[unsafe(method(icon:))]
+        fn icon(&self, _: &AnyObject) {
+            let event = NSApplication::sharedApplication(self.mtm()).currentEvent();
+            let right = event.is_some_and(|e| e.r#type() == NSEventType::RightMouseUp || e.modifierFlags().contains(NSEventModifierFlags::Control));
+            UI.with(|ui| if let Some(ui) = ui.get() { if right { ui.open_menu() } else { console::toggle(ui) } });
+        }
+        #[unsafe(method(openConsole:))]
+        fn open_console(&self, _: &AnyObject) {
+            UI.with(|ui| if let Some(ui) = ui.get() { console::open(ui) });
+        }
         #[unsafe(method(open:))]
         fn open(&self, _: &AnyObject) {
             UI.with(|ui| if let Some(ui) = ui.get() { ui.show() });
@@ -299,7 +330,8 @@ struct View {
 }
 
 pub struct Ui {
-    mtm: MainThreadMarker,
+    pub(super) mtm: MainThreadMarker,
+    console: Console,
     ctl: Arc<Control>,
     panel: Retained<Panel>,
     body: Retained<NSVisualEffectView>,
@@ -345,12 +377,13 @@ pub struct Ui {
     provider_menu: Retained<NSMenu>,
     /// Positions in `provider::ALL`. The others are greyed out.
     installed: RefCell<Vec<usize>>,
-    _status_item: Retained<NSStatusItem>,
-    controller: Retained<Controller>,
+    status_item: Retained<NSStatusItem>,
+    menu: Retained<NSMenu>,
+    pub(super) controller: Retained<Controller>,
     view: RefCell<View>,
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+pub(super) fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
 
@@ -458,6 +491,14 @@ impl talk::Panel for Ui {
         }
     }
 
+    fn console(&self) -> &Console {
+        &self.console
+    }
+
+    fn conversation(&self) -> (Vec<Entry>, Option<String>) {
+        (self.history.borrow().entries().to_vec(), self.view.borrow().status.clone())
+    }
+
     fn show_voice(&self) {
         let chosen = self.talk.chosen();
         for (item, model) in self.voices.iter().zip(&voice::MODELS) {
@@ -471,6 +512,7 @@ impl talk::Panel for Ui {
         self.mic.setToolTip(Some(&tip));
         // Turning the questions off or on again.
         self.layout();
+        console::refresh(self);
     }
 }
 
@@ -760,6 +802,7 @@ impl Ui {
         let account = item("Connecting…", None, "");
         menu.addItem(&account);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&item("Open Panel", Some(sel!(openConsole:)), ""));
         menu.addItem(&item("Open DeskPincer", Some(sel!(open:)), ""));
         menu.addItem(&item("New Conversation", Some(sel!(newChat:)), ""));
         let provider_item = item("Provider", None, "");
@@ -805,8 +848,13 @@ impl Ui {
                 b.setImage(Some(&image));
             }
             b.setToolTip(Some(ns_string!("DeskPincer")));
+            // With a menu of its own, the icon would open that on every click.
+            unsafe {
+                b.setTarget(Some(target));
+                b.setAction(Some(sel!(icon:)));
+            }
+            b.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
         }
-        status_item.setMenu(Some(&menu));
 
         // Copy, paste and undo only work in a text field if a main menu offers them.
         let main = NSMenu::new(mtm);
@@ -826,8 +874,8 @@ impl Ui {
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
 
         let ui = Ui {
-            mtm, ctl: ctl.clone(), panel, body, scroll, reply, spinner, status, stop, question, allow, allow_all, deny, warning, warning_off, panes, usage, ruler, line, input, mic, arrow, voices, overlay, border, ring, marks,
-            account, model_menu, provider_menu, installed: RefCell::default(), _status_item: status_item, controller,
+            mtm, console: Console::default(), ctl: ctl.clone(), panel, body, scroll, reply, spinner, status, stop, question, allow, allow_all, deny, warning, warning_off, panes, usage, ruler, line, input, mic, arrow, voices, overlay, border, ring, marks,
+            account, model_menu, provider_menu, installed: RefCell::default(), status_item, menu, controller,
             talk: Talk::new(agent, ctl.clone(), settings.clone()),
             needs: RefCell::default(), spent: RefCell::default(), explaining: Cell::new(false),
             history: RefCell::default(), expanded: Cell::new(false), written: RefCell::default(),
@@ -860,7 +908,7 @@ impl Ui {
         *self.installed.borrow_mut() = (0..provider::ALL.len()).filter(|n| installed(provider::ALL[*n])).collect();
         for (n, p) in provider::ALL.into_iter().enumerate() {
             let Some(item) = self.provider_menu.itemWithTag(n as isize) else { continue };
-            let title = if installed(p) { p.name().to_string() } else { format!("{} (not installed)", p.name()) };
+            let title = if installed(p) { p.name().to_string() } else { format!("{} ({})", p.name(), p.absent()) };
             item.setTitle(&NSString::from_str(&title));
             item.setState(if p == current { NSControlStateValueOn } else { NSControlStateValueOff });
         }
@@ -1029,7 +1077,14 @@ impl Ui {
                 drop(view);
                 return self.show_marks(marks);
             }
-            Event::PassThrough(on) => return self.panel.setIgnoresMouseEvents(on),
+            Event::PassThrough(on) => {
+                drop(view);
+                // The page cannot let clicks through, so it makes way.
+                if on {
+                    console::hide(self);
+                }
+                return self.panel.setIgnoresMouseEvents(on);
+            }
             Event::Account(text) => return self.account.setTitle(&NSString::from_str(&text)),
             Event::Providers(list, current) => return self.list_providers(&list, current),
             Event::Models(list, current) => return self.list_models(&list, &current),
@@ -1254,13 +1309,21 @@ impl Ui {
     }
 
     fn publish_frame(&self) {
-        let f = self.panel.frame();
-        let top = self.primary_height() - f.origin.y - f.size.height;
-        let global = CGRect::new(
-            &core_graphics::geometry::CGPoint::new(f.origin.x, top),
-            &core_graphics::geometry::CGSize::new(f.size.width, f.size.height),
-        );
-        *self.ctl.panel_frame.lock().unwrap() = self.panel.isVisible().then_some(global);
+        let global = |f: NSRect| {
+            let top = self.primary_height() - f.origin.y - f.size.height;
+            CGRect::new(&core_graphics::geometry::CGPoint::new(f.origin.x, top), &core_graphics::geometry::CGSize::new(f.size.width, f.size.height))
+        };
+        *self.ctl.panel_frame.lock().unwrap() = self.panel.isVisible().then(|| global(self.panel.frame()));
+        *self.ctl.console_frame.lock().unwrap() = self.console.window().and_then(|w| w.frame()).map(global);
+    }
+
+    /// The menu belongs to the icon only while it is open.
+    fn open_menu(&self) {
+        self.status_item.setMenu(Some(&self.menu));
+        if let Some(b) = self.status_item.button(self.mtm) {
+            unsafe { b.performClick(None) };
+        }
+        self.status_item.setMenu(None);
     }
 
     /// Fits the overlay to the display that holds this global point, and returns the point in the

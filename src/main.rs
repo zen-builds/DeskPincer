@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod agent;
+mod api;
+mod console;
 mod control;
 mod desktop;
 mod geom;
@@ -10,6 +12,8 @@ mod markdown;
 mod mcp;
 mod provider;
 mod scene;
+mod secrets;
+mod shortcuts;
 mod settings;
 mod talk;
 mod takeover;
@@ -51,6 +55,7 @@ fn main() -> anyhow::Result<()> {
     platform::prepare();
     match args.get(1).map(String::as_str) {
         Some("mcp-bridge") => mcp::bridge(args.get(2).map(String::as_str).unwrap_or("")),
+        Some("api-helper") => api::helper(args.get(2).map(String::as_str).unwrap_or("")),
         Some("finish-update") => update::finish(&args[2..]),
         // For debugging: run one tool from a terminal, e.g. `deskpincer tool look '{}'`.
         // There is nobody to ask here, so anything that needs a yes is refused.
@@ -95,7 +100,6 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn app(opening: update::Opening) -> anyhow::Result<()> {
-    use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
     use std::sync::Mutex;
 
     let (settings, settings_note) = settings::Settings::load();
@@ -123,29 +127,17 @@ fn app(opening: update::Opening) -> anyhow::Result<()> {
     let stopper = agent.clone();
     hooks::watch(ctl.clone(), move |why| stopper.stop(why));
 
-    // Must stay alive for as long as the app runs.
-    let hotkeys = GlobalHotKeyManager::new()?;
-    let register = |wanted: &str| {
-        let key = wanted.parse::<HotKey>().map_err(|e| e.to_string());
-        key.and_then(|k| hotkeys.register(k).map(|_| k.id()).map_err(|e| e.to_string())).map_err(|e| format!("The shortcut {wanted} is not available ({e})."))
-    };
     let mut notes: Vec<String> = settings_note.into_iter().collect();
     #[cfg(target_os = "macos")]
     notes.extend(permission_note);
     let wanted = settings.lock().unwrap().clone();
-    if let Err(e) = register(&wanted.hotkey) {
+    shortcuts::open()?;
+    if let Err(e) = shortcuts::assign(shortcuts::Shortcut::Panel, &wanted.hotkey) {
         notes.push(format!("{e} Click the DeskPincer icon instead."));
     }
-    let voice = register(&wanted.voice_hotkey).map_err(|e| notes.push(format!("{e} Click the microphone in the panel instead."))).ok();
-    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.state != HotKeyState::Pressed {
-            return;
-        }
-        if voice == Some(e.id) {
-            return ui::on_ui(talk::press);
-        }
-        ui::toggle();
-    }));
+    if let Err(e) = shortcuts::assign(shortcuts::Shortcut::Voice, &wanted.voice_hotkey) {
+        notes.push(format!("{e} Click the microphone in the panel instead."));
+    }
     if updates {
         update::start();
     }

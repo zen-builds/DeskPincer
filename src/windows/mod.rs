@@ -1,8 +1,10 @@
 pub mod apps;
 pub mod ax;
 pub mod capture;
+pub mod console;
 pub mod hooks;
 pub mod input;
+pub mod keys;
 pub mod mic;
 mod motion;
 mod paint;

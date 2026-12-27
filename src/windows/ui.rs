@@ -5,6 +5,7 @@ use super::motion::{self, Glide};
 use super::paint::{self, font, measure, rect, wide, Canvas, AMBER, INK};
 use super::{apps, capture};
 use crate::agent::Agent;
+use crate::console::{self, Console};
 use crate::control::{Control, Event, Mark};
 use crate::geom::{Point, Rect};
 use crate::history::{Entry, History, NOTHING_YET};
@@ -59,8 +60,9 @@ const QUIT: usize = 3;
 const UPDATE: usize = 4;
 const ALLOW_ALL: usize = 5;
 const LOW_TOKENS: usize = 6;
-const PROVIDER: usize = 10;
+const OPEN_PANEL: usize = 7;
 const VOICE: usize = 20;
+const PROVIDER: usize = 40;
 /// The system's choice of microphone. The connected ones follow.
 const INPUT: usize = 100;
 /// Some providers offer hundreds, so these come last.
@@ -83,7 +85,11 @@ fn wake(message: u32) {
 }
 
 pub fn post(e: Event) {
-    on_ui(move |ui| ui.handle(e));
+    on_ui(move |ui| {
+        ui.console.note(&e);
+        ui.handle(e);
+        console::refresh(ui);
+    });
 }
 
 /// Runs something with the UI, from any thread.
@@ -106,7 +112,7 @@ pub fn show_running() {
     }
 }
 
-fn with_ui(f: impl FnOnce(&Ui)) {
+pub(super) fn with_ui(f: impl FnOnce(&Ui)) {
     UI.with(|ui| {
         if let Some(ui) = ui.get() {
             f(ui)
@@ -279,6 +285,7 @@ struct Overlay {
 }
 
 pub struct Ui {
+    console: Console,
     talk: Talk,
     agent: Arc<Agent>,
     ctl: Arc<Control>,
@@ -290,7 +297,7 @@ pub struct Ui {
     input: HWND,
     overlay: HWND,
     ring: HWND,
-    icon: HICON,
+    pub(super) icon: HICON,
     taskbar_created: u32,
     scale: Cell<f64>,
     fonts: RefCell<Fonts>,
@@ -457,11 +464,20 @@ impl talk::Panel for Ui {
         self.agent.send(text);
     }
 
+    fn console(&self) -> &Console {
+        &self.console
+    }
+
+    fn conversation(&self) -> (Vec<Entry>, Option<String>) {
+        (self.history.borrow().entries().to_vec(), self.view.borrow().status.clone())
+    }
+
     fn show_voice(&self) {
         // The hint is painted by the text field, the button by the panel.
         let _ = unsafe { InvalidateRect(Some(self.input), None, true) };
         // Turning the questions off or on again takes a row.
         self.arrange();
+        console::refresh(self);
     }
 }
 
@@ -519,6 +535,7 @@ impl Ui {
                 }
             }
             let ui = Ui {
+                console: Console::default(),
                 talk: Talk::new(agent.clone(), ctl.clone(), settings.clone()),
                 agent, ctl, settings, panel, host, input, overlay, ring, icon,
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -552,6 +569,10 @@ impl Ui {
             ui.rescale();
             Ok(ui)
         }
+    }
+
+    pub(super) fn is_dark(&self) -> bool {
+        self.colors.get().back[0] < 128.0
     }
 
     fn px(&self, v: f64) -> i32 {
@@ -605,7 +626,7 @@ impl Ui {
                     if list.contains(&(p, true)) {
                         add(providers, tick, PROVIDER + n, p.name());
                     } else {
-                        add(providers, tick | MF_GRAYED, PROVIDER + n, &format!("{} (not installed)", p.name()));
+                        add(providers, tick | MF_GRAYED, PROVIDER + n, &format!("{} ({})", p.name(), p.absent()));
                     }
                 }
             }
@@ -632,6 +653,7 @@ impl Ui {
             }
             add(menu, MF_STRING | MF_GRAYED, 0, &self.account.borrow());
             add(menu, MF_SEPARATOR, 0, "");
+            add(menu, MF_STRING, OPEN_PANEL, "Open Panel");
             add(menu, MF_STRING, OPEN, "Open DeskPincer");
             add(menu, MF_STRING, NEW_CHAT, "New Conversation");
             add(menu, MF_POPUP, providers.0 as usize, "Provider");
@@ -652,6 +674,7 @@ impl Ui {
             picked.0 as usize
         };
         match picked {
+            OPEN_PANEL => console::open(self),
             OPEN => self.show(),
             NEW_CHAT => {
                 self.agent.reset();
@@ -862,6 +885,10 @@ impl Ui {
             Event::Pointer(x, y) => return self.move_ring(x, y),
             Event::Marks(marks) => return self.show_marks(marks),
             Event::PassThrough(on) => {
+                // The page cannot let clicks through, so it makes way.
+                if on {
+                    console::hide(self);
+                }
                 for h in [self.panel, self.host] {
                     unsafe {
                         let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
@@ -1513,7 +1540,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: L
         }
         TRAY => {
             match lp.0 as u32 {
-                WM_LBUTTONUP => with_ui(|ui| ui.show()),
+                WM_LBUTTONUP => with_ui(console::toggle),
                 WM_RBUTTONUP => with_ui(|ui| ui.menu()),
                 _ => {}
             }

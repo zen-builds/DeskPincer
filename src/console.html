@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>DeskPincer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --frame: #e8f1ed; --card: #ffffff; --raised: #ffffff; --soft: #f4f7f6; --line: #e2e9e6; --edge: #cfd9d5;
+  --ink: #0f1a2a; --text: #26313f; --muted: #5f6c7b; --button: #0f1a2a; --on-button: #ffffff;
+  --accent: #4350e6; --accent-soft: #eceefe; --pill: #f1f5f4; --chosen: #ffffff; --good: #0c7a4e; --good-soft: #ddf6ea; --bad: #b3261e; --bad-soft: #fdecea; --warn: #8a5300; --warn-soft: #fff3dc;
+  --mint: linear-gradient(135deg, #8ff5c2, #8be4fb);
+  --shadow: 0 1px 2px rgba(20,45,40,.05), 0 8px 24px rgba(20,45,40,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --frame: #151a1b; --card: #1d2324; --raised: #252c2d; --soft: #242b2c; --line: #2e3738; --edge: #414c4d;
+    --ink: #f1f6f4; --text: #d8e0de; --muted: #9aa8a6; --button: #eef5f2; --on-button: #10191a;
+    --accent: #a3abff; --accent-soft: #2a2f52; --pill: #333d3e; --chosen: #465253; --good: #7ee2b4; --good-soft: #1b3a2e; --bad: #ff9d94; --bad-soft: #41211f; --warn: #ffcd7d; --warn-soft: #3b2e17;
+    --shadow: 0 1px 2px rgba(0,0,0,.3);
+  }
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--frame); color: var(--text); font: 14px/1.5 -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; display: flex; overflow: hidden; -webkit-user-select: none; user-select: none; cursor: default; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: default; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+nav { width: 196px; padding: 10px 10px 14px 14px; display: flex; flex-direction: column; gap: 2px; flex: none; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; font-weight: 650; font-size: 15px; color: var(--ink); }
+.brand i { width: 32px; height: 32px; border-radius: 10px; background: var(--mint); display: grid; place-items: center; }
+.brand img { width: 20px; }
+nav button.go { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; color: var(--muted); font-weight: 500; text-align: left; }
+nav button.go:hover { color: var(--ink); }
+nav button.go[aria-current] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(20,45,40,.07); }
+nav .rest { flex: 1; }
+.who { display: flex; gap: 9px; padding: 8px 10px; font-size: 12px; line-height: 1.4; color: var(--muted); text-align: left; border-radius: 9px; }
+.who:hover { color: var(--ink); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--edge); flex: none; margin-top: 5px; }
+.dot.on { background: #22b573; } .dot.work { background: #f0a12b; }
+
+main { flex: 1; margin: 0 12px 12px 0; background: var(--card); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; position: relative; min-width: 0; }
+section { height: 100%; overflow-y: auto; padding: 28px 34px 34px; }
+.in { max-width: 640px; margin: 0 auto; }
+h1 { font-size: 22px; line-height: 1.25; letter-spacing: -.01em; color: var(--ink); font-weight: 680; }
+h1 + p { color: var(--muted); margin-top: 4px; }
+h2 { font-size: 13px; font-weight: 620; color: var(--ink); margin: 28px 0 10px; }
+h2 + p { margin: -6px 0 10px; }
+p.fine, .fine { color: var(--muted); font-size: 12.5px; }
+
+.btn { padding: 6px 13px; border-radius: 9px; border: 1px solid var(--edge); background: var(--raised); font-weight: 530; font-size: 13px; color: var(--ink); white-space: nowrap; }
+.btn:hover { border-color: var(--muted); }
+.btn.main { background: var(--button); color: var(--on-button); border-color: transparent; }
+.btn.main:hover { opacity: .88; }
+.btn.red { color: var(--bad); }
+.btn:disabled, .icon:disabled { opacity: .45; }
+button.text { color: var(--accent); font-weight: 530; padding: 0; font-size: inherit; }
+button.text:hover { text-decoration: underline; }
+.icon { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+.icon:hover { background: var(--soft); color: var(--ink); }
+.icon.on { color: var(--bad); }
+.icon.go { background: var(--button); color: var(--on-button); }
+
+#home { display: flex; flex-direction: column; padding-bottom: 20px; }
+#home .in { width: 100%; }
+#home .top { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#talk { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 2px 14px; -webkit-user-select: text; user-select: text; }
+.hello { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding-bottom: 24px; }
+.hello i { width: 68px; height: 68px; border-radius: 22px; background: var(--mint); display: grid; place-items: center; margin-bottom: 18px; }
+.hello img { width: 42px; }
+.ideas { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
+.ideas button { padding: 7px 12px; border-radius: 9px; background: var(--soft); font-size: 13px; color: var(--text); }
+.ideas button:hover { background: var(--accent-soft); color: var(--accent); }
+.ask { border: 1px solid var(--edge); border-radius: 14px; padding: 12px 10px 8px 14px; background: var(--raised); }
+.ask:focus-within { border-color: var(--accent); }
+.ask textarea { width: 100%; border: 0; outline: 0; background: none; resize: none; height: 46px; max-height: 150px; font-size: 15px; -webkit-user-select: text; user-select: text; }
+.ask div { display: flex; align-items: center; gap: 6px; }
+.chip { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: var(--pill); font-size: 12.5px; color: var(--text); max-width: 300px; }
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip:hover { color: var(--accent); }
+.gap { flex: 1; }
+.head { display: flex; align-items: center; margin-bottom: 10px; min-height: 34px; }
+
+.you { margin: 14px 0 12px auto; max-width: 80%; width: fit-content; padding: 9px 14px; border-radius: 12px; background: var(--soft); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply { margin: 12px 0; overflow-wrap: anywhere; }
+.reply > * + * { margin-top: 8px; }
+.reply .heading { font-weight: 650; color: var(--ink); }
+.reply .item { display: flex; gap: 8px; } .reply .item + .item { margin-top: 3px; }
+.reply .item b.m { font-weight: 400; min-width: 14px; color: var(--muted); }
+.reply code, .reply pre { font: 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--soft); border-radius: 5px; padding: 1px 5px; }
+.reply pre { padding: 10px 12px; white-space: pre-wrap; }
+.reply hr { border: 0; border-top: 1px solid var(--line); }
+.step { font-size: 12.5px; color: var(--muted); padding: 2px 0; overflow-wrap: anywhere; }
+.divider { text-align: center; font-size: 12px; color: var(--muted); margin: 16px 0; }
+
+.box { border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
+.box > * + * { border-top: 1px solid var(--line); }
+.row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; }
+.row .what { flex: 1; min-width: 0; }
+.row b { display: block; font-weight: 560; color: var(--ink); }
+.row small { display: block; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.tile { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 680; font-size: 13px; background: var(--soft); color: var(--ink); flex: none; }
+.using .tile { background: var(--mint); color: #0f1a2a; }
+.tag { font-size: 12px; font-weight: 560; padding: 3px 9px; border-radius: 7px; background: var(--good-soft); color: var(--good); white-space: nowrap; }
+.setup { padding: 4px 14px 16px 62px; display: grid; gap: 10px; }
+.setup label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+input[type=text], input[type=password], input[type=search], select { width: 100%; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); font-size: 13.5px; min-width: 0; -webkit-user-select: text; user-select: text; }
+select { width: auto; max-width: 260px; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
+.said { font-size: 12.5px; padding: 8px 11px; border-radius: 9px; background: var(--bad-soft); color: var(--bad); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.said.ok { background: var(--good-soft); color: var(--good); }
+
+.banner { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 13px; margin-bottom: 12px; }
+.banner span { flex: 1; }
+.banner.red { background: var(--bad-soft); color: var(--bad); }
+
+.switch { width: 40px; height: 24px; border-radius: 12px; background: var(--edge); position: relative; flex: none; transition: background .15s; }
+.switch::after { content: ""; position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #fff; top: 3px; left: 3px; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.switch[aria-checked=true] { background: #4350e6; } .switch[aria-checked=true]::after { transform: translateX(16px); }
+.switch.red[aria-checked=true] { background: #c9372c; }
+.switch:disabled { opacity: .45; }
+.pick { display: flex; background: var(--pill); border-radius: 10px; padding: 3px; }
+.pick button { padding: 5px 13px; border-radius: 8px; font-size: 13px; font-weight: 530; color: var(--muted); }
+.pick button[aria-checked=true] { background: var(--chosen); color: var(--ink); box-shadow: 0 1px 2px rgba(20,45,40,.14); }
+.models { max-height: 232px; overflow-y: auto; padding: 5px; }
+.models button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 10px; border-radius: 8px; }
+.models button:hover { background: var(--soft); }
+.models button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.models button[aria-checked=true] { background: var(--accent-soft); color: var(--accent); font-weight: 560; }
+.models button svg { opacity: 0; } .models button[aria-checked=true] svg { opacity: 1; }
+.find { padding: 8px 8px 0; }
+.bar { height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 8px; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+kbd { font: 560 12.5px inherit; font-family: inherit; padding: 5px 11px; border-radius: 8px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); min-width: 92px; text-align: center; }
+kbd.rec { border-color: var(--accent); color: var(--accent); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 14px; text-align: right; font-weight: 400; } th:first-child, td:first-child { text-align: left; }
+th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--line); color: var(--ink); }
+#toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 80%; background: var(--button); color: var(--on-button); padding: 10px 16px; border-radius: 11px; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand"><i><img alt="" src="{{MARK}}"></i>DeskPincer</div>
+  <button class="go" data-to="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
+  <button class="go" data-to="models"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 2v4M14 2v4M10 18v4M14 18v4M2 10h4M2 14h4M18 10h4M18 14h4"/></svg>Models</button>
+  <button class="go" data-to="voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Voice</button>
+  <button class="go" data-to="safety"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>Safety</button>
+  <button class="go" data-to="usage"><svg viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Usage</button>
+  <button class="go" data-to="settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings</button>
+  <div class="rest"></div>
+  <button class="who" data-to="models"><i class="dot" id="dot"></i><span id="account"></span></button>
+</nav>
+<main>
+  <section id="home">
+    <div class="in top">
+      <div class="head"><div class="gap"></div><button class="btn" id="new">New conversation</button></div>
+      <div id="banners"></div>
+      <div class="hello" id="hello">
+        <i><img alt="" src="{{MARK}}"></i>
+        <h1>What should I do?</h1>
+        <p>I work in the apps on your screen, and you can watch or stop me any time.</p>
+        <div class="ideas" id="ideas"></div>
+      </div>
+      <div id="talk" hidden></div>
+      <div class="ask">
+        <textarea id="ask" aria-label="Your request" placeholder="Ask for anything you would do yourself"></textarea>
+        <div>
+          <button class="chip" data-to="models"><span id="chip"></span></button>
+          <div class="gap"></div>
+          <button class="icon" id="mic" title="Speak instead of typing" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button class="btn" id="stop">Stop</button>
+          <button class="icon go" id="send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="models" hidden><div class="in">
+    <h1>Models</h1><p>Choose who does the thinking. Switching starts a new conversation.</p>
+    <div id="now">
+      <h2 id="nowName"></h2>
+      <div class="box">
+        <div id="listBox"><div class="find" id="findBox"><input type="search" id="find" placeholder="Search models" aria-label="Search models"></div><div class="models" id="list" role="radiogroup" aria-label="Model"></div></div>
+        <div class="row" id="typedBox"><div class="what"><b>Model name</b><small>As your server calls it</small></div><input type="text" id="typed" aria-label="Model name" style="width:210px"><button class="btn" id="typedGo">Use</button></div>
+        <div class="row" id="effortRow"><div class="what"><b>Effort</b><small id="effortHint"></small></div><div class="pick" id="effort" role="radiogroup" aria-label="Effort"></div></div>
+        <div class="row" id="contextRow"><div class="what"><b>Context length</b><small>How much Ollama keeps in mind. More takes more memory, and too little makes it forget what it was doing.</small></div><select id="context" aria-label="Context length"></select></div>
+        <div class="row"><div class="what"><b>Low token usage</b><small>Fewer and smaller screenshots and shorter replies. It can miss detail.</small></div><button class="switch" role="switch" id="low" aria-label="Low token usage"></button></div>
+      </div>
+    </div>
+    <h2>On this computer</h2><div class="box" id="local"></div>
+    <h2>With your own API key</h2><p class="fine" id="keysAt"></p><div class="box" id="key"></div>
+    <h2>With an app you are signed in to</h2><div class="box" id="program"></div>
+  </div></section>
+
+  <section id="voice" hidden><div class="in">
+    <h1>Voice</h1><p>Speak instead of typing. Your voice is turned into text on this computer and the sound is never sent.</p>
+    <h2>Speech model</h2><div class="box" id="voices"></div>
+    <h2>Listening</h2>
+    <div class="box">
+      <div class="row"><div class="what"><b>Microphone</b></div><select id="input" aria-label="Microphone"></select></div>
+      <div class="row"><div class="what"><b>Language</b><small>Set it if yours is often guessed wrong</small></div><select id="language" aria-label="Language"></select></div>
+    </div>
+  </div></section>
+
+  <section id="safety" hidden><div class="in">
+    <h1>Safety</h1><p>I ask before I send, buy, delete or do anything else that is hard to undo. Esc always stops me.</p>
+    <h2>While I work</h2>
+    <div class="box">
+      <div class="row"><div class="what"><b>Stop when I use the mouse or keyboard</b><small>Otherwise only Esc and the Stop button do</small></div><button class="switch" role="switch" id="takeover" aria-label="Stop when I use the mouse or keyboard"></button></div>
+      <div class="row"><div class="what"><b>Dangerously allow all actions</b><small>No more questions, so a mistake or a misleading web page can do real harm. Ends when DeskPincer quits.</small></div><button class="switch red" role="switch" id="allow" aria-label="Dangerously allow all actions"></button></div>
+    </div>
+    <h2>Always off limits</h2>
+    <p>Password fields, password managers, permission prompts, and privacy and security settings.</p>
+    <div id="accessBox"><h2>Permissions from macOS</h2><div class="box" id="access"></div></div>
+  </div></section>
+
+  <section id="usage" hidden><div class="in">
+    <h1>Usage</h1><p id="billing"></p>
+    <div id="limitsBox"><h2>Your plan</h2><div class="box" id="limits"></div></div>
+    <h2>Context window</h2><div class="box"><div class="row"><div class="what"><b id="contextUsed"></b><small>How much of the conversation the model is holding right now</small><div class="bar" id="contextBar"><i></i></div></div></div></div>
+    <h2>Tokens</h2>
+    <div class="box" id="tokensBox"><table><thead><tr><th></th><th>New input</th><th>From cache</th><th>Output</th></tr></thead><tbody id="tokens"></tbody></table></div>
+    <p class="fine" id="noTokens">Nothing yet. The numbers appear once I have done something.</p>
+  </div></section>
+
+  <section id="settings" hidden><div class="in">
+    <h1>Settings</h1>
+    <h2>Shortcuts</h2>
+    <div class="box">
+      <div class="row"><div class="what"><b>Ask from anywhere</b><small>Opens or hides the small input panel</small></div><kbd id="keyPanel"></kbd><button class="btn" data-record="panel">Change</button></div>
+      <div class="row"><div class="what"><b>Turn the microphone on or off</b></div><kbd id="keyVoice"></kbd><button class="btn" data-record="voice">Change</button></div>
+    </div>
+    <div class="said" id="keySaid" style="margin-top:10px" hidden></div>
+    <h2>DeskPincer</h2>
+    <div class="box">
+      <div class="row"><div class="what"><b id="updates">Update automatically</b><small id="version"></small></div><button class="btn" id="update"></button><button class="switch" role="switch" id="auto" aria-label="Update automatically"></button></div>
+      <div class="row"><div class="what"><b>Quit DeskPincer</b><small>Shortcuts stop working until you open it again</small></div><button class="btn red" id="quit">Quit</button></div>
+    </div>
+  </div></section>
+  <div id="toast" role="status" hidden></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const post = m => window.ipc && window.ipc.postMessage(JSON.stringify(m));
+const send = (what, value, more) => post({ do: what, value, ...more });
+/** Makes an element. Text is always set as text, never read as markup. */
+const el = (tag, set = {}, ...inside) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(set)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...inside.filter(x => x != null));
+  return e;
+};
+const seen = {};
+/** Whether this part of the state differs from the last time, so that nothing is rebuilt under the user's hands. */
+const changed = (key, value) => { const now = JSON.stringify(value); return seen[key] === now ? false : (seen[key] = now, true); };
+const tick = () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', 'M5 12l5 5 9-10'); s.append(p); return s; };
+let state = null, open = null, recording = null;
+
+function go(to) {
+  for (const s of document.querySelectorAll('section')) s.hidden = s.id !== to;
+  for (const b of document.querySelectorAll('nav .go')) b.dataset.to === to ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  if (to === 'home') { $('ask').focus(); $('talk').scrollTop = 1e9; }
+}
+for (const b of document.querySelectorAll('[data-to]')) b.addEventListener('click', () => go(b.dataset.to));
+
+// Home
+const IDEAS = ['Tidy up my desktop into folders', 'Summarise the page I have open', 'Show me where to change the font', 'Make this photo look better'];
+$('ideas').append(...IDEAS.map(t => el('button', { onclick: () => { $('ask').value = t; $('ask').focus(); typed(); } }, t)));
+const typed = () => { const a = $('ask'); a.style.height = '46px'; a.style.height = Math.min(150, Math.max(46, a.scrollHeight)) + 'px'; $('send').disabled = !a.value.trim(); };
+const ask = () => { const t = $('ask').value.trim(); if (!t) return; send('send', t); $('ask').value = ''; typed(); };
+$('ask').addEventListener('input', typed);
+$('ask').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } });
+$('send').addEventListener('click', ask);
+$('stop').addEventListener('click', () => send('stop'));
+$('new').addEventListener('click', () => send('new'));
+$('mic').addEventListener('click', () => send('microphone'));
+
+function reply(blocks) {
+  return el('div', { class: 'reply' }, ...blocks.map(({ kind, spans }) => {
+    const inside = spans.map(s => {
+      let n = s.code && kind.is !== 'code' ? el('code', {}, s.text) : document.createTextNode(s.text);
+      if (s.bold) n = el('strong', {}, n);
+      if (s.italic) n = el('em', {}, n);
+      return s.link ? el('button', { class: 'text', title: s.link, onclick: () => send('link', s.link) }, n) : n;
+    });
+    if (kind.is === 'rule') return el('hr');
+    if (kind.is === 'code') return el('pre', {}, ...inside);
+    if (kind.is === 'item') { const d = el('div', { class: 'item' }, el('b', { class: 'm' }, kind.marker || ''), el('div', {}, ...inside)); d.style.marginLeft = kind.depth * 18 + 'px'; return d; }
+    return el('div', { class: kind.is }, ...inside);
+  }));
+}
+function home(s) {
+  const p = s.providers.find(p => p.id === s.provider);
+  const model = (s.models.find(m => m[0] === s.model) || [])[1];
+  $('chip').textContent = p ? p.name + (model ? ' · ' + model : '') : 'Choose a model';
+  $('account').textContent = s.busy ? s.status || 'Working' : s.account || 'Connecting…';
+  $('dot').className = 'dot' + (s.busy ? ' work' : p && p.ready ? ' on' : '');
+  $('stop').hidden = !s.busy;
+  $('mic').classList.toggle('on', s.voice.on);
+  $('new').hidden = !s.entries.length;
+  if (changed('banners', [s.missing, s.allowAll, p && p.known && !p.ready && p.id])) {
+    const all = s.missing.map(([n, name]) => el('div', { class: 'banner' }, el('span', {}, 'macOS does not allow this yet: ' + name + '.'), el('button', { class: 'btn', onclick: () => send('access', n) }, 'Open settings')));
+    if (p && p.known && !p.ready) all.push(el('div', { class: 'banner' }, el('span', {}, p.name + ' is not ready, so I cannot work yet.'), el('button', { class: 'btn', onclick: () => { open = p.kind === 'program' ? null : p.id; go('models'); providers(state); } }, 'Set up a model')));
+    if (s.allowAll) all.push(el('div', { class: 'banner red' }, el('span', {}, 'All actions are allowed. I do not ask before risky ones.'), el('button', { class: 'btn', onclick: () => send('allowAll') }, 'Turn off')));
+    $('banners').replaceChildren(...all);
+  }
+  if (changed('entries', s.entries)) {
+    $('hello').hidden = !!s.entries.length;
+    $('talk').hidden = !s.entries.length;
+    $('talk').replaceChildren(...s.entries.map(e => e.by === 'reply' ? reply(e.blocks) : el('div', { class: e.by }, e.text)));
+    $('talk').scrollTop = 1e9;
+  }
+}
+
+// Models
+const LETTERS = { claude: 'C', codex: 'Cx', gemini: 'G', copilot: 'Co', opencode: 'Oc', ollama: 'Ol', anthropic: 'A', openai: 'Ai', google: 'G', openrouter: 'Or', custom: '{ }' };
+const HINTS = { low: 'Quickest and cheapest', medium: 'A good balance', high: 'Slower, with fewer mistakes' };
+const rows = {};
+function build(p) {
+  const r = { small: el('small'), act: el('button', { class: 'btn' }), tag: el('span', { class: 'tag' }, 'In use'), said: el('div', { class: 'said' }) };
+  r.act.addEventListener('click', () => {
+    const now = state.providers.find(q => q.id === p.id);
+    if (now.kind === 'program') return now.ready ? send('provider', p.id) : send('site', p.id);
+    open = open === p.id ? null : p.id;
+    providers(state);
+  });
+  r.row = el('div', { class: 'row' }, el('div', { class: 'tile' }, LETTERS[p.id]), el('div', { class: 'what' }, el('b', {}, p.name), r.small), r.tag, r.act);
+  r.root = el('div', {}, r.row);
+  if (p.kind !== 'program') {
+    if (p.hasAddress) r.address = el('input', { type: 'text', value: p.address, placeholder: p.usual || 'http://localhost:1234/v1', spellcheck: false });
+    r.key = el('input', { type: 'password', autocomplete: 'off', spellcheck: false });
+    r.go = el('button', { class: 'btn main' });
+    r.use = el('button', { class: 'btn', onclick: () => send('provider', p.id) }, 'Use');
+    r.forget = el('button', { class: 'btn red', onclick: () => send('forget', p.id) }, 'Remove key');
+    const connect = () => { send('connect', p.id, { key: r.key.value, address: r.address ? r.address.value : '' }); };
+    r.go.addEventListener('click', connect);
+    for (const i of [r.key, r.address]) i && i.addEventListener('keydown', e => e.key === 'Enter' && connect());
+    const site = p.site && el('button', { class: 'text', onclick: () => send('site', p.id) }, p.id === 'ollama' ? 'Get Ollama' : 'Get a key');
+    r.keyLabel = el('span');
+    r.setup = el('div', { class: 'setup' }, r.address && el('label', {}, 'Address', r.address), el('label', {}, r.keyLabel, r.key), el('div', { class: 'line' }, r.go, r.forget, el('div', { class: 'gap' }), site || null), r.said);
+    r.root.append(r.setup);
+  }
+  $(p.kind).append(r.root);
+  return rows[p.id] = r;
+}
+function providers(s) {
+  for (const p of s.providers) {
+    const r = rows[p.id] || build(p), using = p.id === s.provider, trying = s.connecting === p.id;
+    r.root.className = using ? 'using' : '';
+    r.tag.hidden = !(using && p.ready);
+    if (p.kind === 'program') {
+      r.small.textContent = !p.known ? 'Looking…' : p.ready ? 'Installed' : 'Not installed';
+      r.act.textContent = p.ready ? 'Use' : 'Get it';
+      r.act.hidden = using && p.ready || !p.known;
+      continue;
+    }
+    r.small.textContent = p.id === 'ollama' ? (p.ready ? 'Running. Free and private: nothing leaves this computer, except with its cloud models' : 'Not running. Free and private models on your own computer')
+      : p.id === 'custom' ? (p.ready ? p.address : 'LM Studio, llama.cpp, vLLM and others that work like OpenAI')
+      : p.hasKey ? 'Key saved' : 'No key yet';
+    const show = open === p.id;
+    r.act.textContent = show ? 'Close' : p.ready || p.hasKey ? 'Edit' : 'Set up';
+    r.act.setAttribute('aria-expanded', show);
+    if (p.ready && !using && !show) { if (!r.use.isConnected) r.row.insertBefore(r.use, r.act); } else r.use.remove();
+    r.setup.hidden = !show;
+    r.keyLabel.textContent = p.needsKey ? 'API key' : 'API key, only if it needs one';
+    r.key.placeholder = p.hasKey ? 'Saved. Paste another to replace it' : 'Paste your key';
+    r.go.textContent = trying ? 'Checking…' : 'Connect';
+    r.go.disabled = !!s.connecting;
+    r.forget.hidden = !p.hasKey;
+    const n = s.notice && s.notice.about === p.id ? s.notice : null;
+    r.said.hidden = !n;
+    if (n) { r.said.textContent = n.text; r.said.className = 'said' + (n.ok ? ' ok' : ''); if (n.ok) r.key.value = ''; }
+  }
+}
+function list(s) {
+  const wanted = $('find').value.trim().toLowerCase();
+  const found = s.models.filter(m => !wanted || (m[0] + ' ' + m[1]).toLowerCase().includes(wanted));
+  if (!changed('models', [found, s.model])) return;
+  $('list').replaceChildren(...found.map(([id, title]) => el('button', { role: 'radio', 'aria-checked': id === s.model, title: id, onclick: () => id !== s.model && send('model', id) }, el('span', {}, title), tick())));
+  if (!found.length) $('list').append(el('div', { class: 'step', style: 'padding:8px 10px' }, wanted ? 'No model with that name' : 'The models appear here once it is connected'));
+  const on = $('list').querySelector('[aria-checked=true]');
+  if (on && !wanted) $('list').scrollTop = on.offsetTop - $('list').offsetTop - 80;
+}
+$('find').addEventListener('input', () => list(state));
+const useTyped = () => $('typed').value.trim() && send('model', $('typed').value.trim());
+$('typedGo').addEventListener('click', useTyped);
+$('typed').addEventListener('keydown', e => e.key === 'Enter' && useTyped());
+$('effort').append(...['low', 'medium', 'high'].map(e => el('button', { role: 'radio', 'data-e': e, onclick: () => send('effort', e) }, e[0].toUpperCase() + e.slice(1))));
+$('low').addEventListener('click', () => send('lowTokens'));
+$('context').addEventListener('change', e => send('context', +e.target.value));
+function models(s) {
+  const p = s.providers.find(p => p.id === s.provider);
+  $('now').hidden = !p || !p.ready;
+  $('nowName').textContent = p ? p.name : '';
+  $('typedBox').hidden = s.provider !== 'custom';
+  $('listBox').hidden = s.provider === 'custom' && !s.models.length;
+  if (changed('typed', s.model)) $('typed').value = s.model;
+  $('findBox').hidden = s.models.length < 9;
+  $('contextRow').hidden = s.provider !== 'ollama';
+  // The others do not take one.
+  $('effortRow').hidden = !['claude', 'codex', 'anthropic', 'openai'].includes(s.provider);
+  $('effortHint').textContent = s.lowTokens ? 'Always low while low token usage is on' : HINTS[s.effort] || '';
+  for (const b of $('effort').children) { b.setAttribute('aria-checked', b.dataset.e === (s.lowTokens ? 'low' : s.effort)); b.disabled = s.lowTokens; }
+  $('low').setAttribute('aria-checked', s.lowTokens);
+  if (changed('context', s.context)) {
+    const sizes = [...new Set([8192, 16384, 32768, 65536, 131072, s.context])].sort((a, b) => a - b);
+    $('context').replaceChildren(...sizes.map(n => el('option', { value: n, selected: n === s.context }, Math.round(n / 1024) + 'k tokens')));
+  }
+  $('keysAt').textContent = 'Kept in the ' + (s.system === 'mac' ? 'macOS Keychain' : 'Windows Credential Manager') + ' and sent only to the provider, who bills you for what you use.';
+  list(s);
+  providers(s);
+}
+
+// Voice
+const LANGUAGES = [['auto', 'Work it out'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['nl', 'Dutch'], ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['hi', 'Hindi'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['es', 'Spanish'], ['tr', 'Turkish'], ['uk', 'Ukrainian']];
+$('input').addEventListener('change', e => send('input', e.target.value));
+$('language').addEventListener('change', e => send('language', e.target.value));
+function voice(s) {
+  const v = s.voice;
+  if (changed('voices', [v.models, v.model, v.progress])) {
+    $('voices').replaceChildren(...v.models.map(m => el('div', { class: 'row' + (m.id === v.model ? ' using' : '') }, el('div', { class: 'what' }, el('b', {}, m.title.split(' (')[0]), el('small', {}, (m.title.split(' (')[1] || '').replace(')', '').replace(' – ', ', '))),
+      m.id === v.model ? el('span', { class: 'tag' }, 'In use') : el('button', { class: 'btn', disabled: v.progress != null, onclick: () => send('voice', m.id) }, m.installed ? 'Use' : 'Download'))));
+    if (v.progress != null) { const bar = el('div', { class: 'bar' }, el('i')); bar.firstChild.style.width = v.progress + '%'; $('voices').append(el('div', { class: 'row' }, el('div', { class: 'what' }, el('small', {}, 'Downloading… ' + v.progress + '%'), bar))); }
+  }
+  if (changed('inputs', [v.inputs, v.input])) {
+    const there = v.inputs.some(i => i[0] === v.input);
+    $('input').replaceChildren(el('option', { value: '', selected: !there }, 'System default'), ...v.inputs.map(([id, name]) => el('option', { value: id, selected: id === v.input }, name)));
+  }
+  if (changed('language', v.language)) {
+    const all = LANGUAGES.some(l => l[0] === v.language) ? LANGUAGES : [...LANGUAGES, [v.language, v.language]];
+    $('language').replaceChildren(...all.map(([id, name]) => el('option', { value: id, selected: id === v.language }, name)));
+  }
+}
+
+// Safety
+$('takeover').addEventListener('click', () => send('takeover'));
+$('allow').addEventListener('click', () => send('allowAll'));
+function safety(s) {
+  $('takeover').setAttribute('aria-checked', s.takeover);
+  $('allow').setAttribute('aria-checked', s.allowAll);
+  $('allow').disabled = !s.canAllowAll;
+  $('accessBox').hidden = s.system !== 'mac';
+  if (changed('access', s.missing)) $('access').replaceChildren(...(s.missing.length ? s.missing.map(([n, name]) => el('div', { class: 'row' }, el('div', { class: 'what' }, el('b', {}, name), el('small', {}, 'Not allowed yet')), el('button', { class: 'btn', onclick: () => send('access', n) }, 'Open settings'))) : [el('div', { class: 'row' }, el('div', { class: 'what' }, 'I have what I need to see and use the screen.'), el('span', { class: 'tag' }, 'Allowed'))]));
+}
+
+// Usage
+function usage(s) {
+  const u = s.usage;
+  $('billing').textContent = u.billing || (u.limits.length ? 'Reported for your whole account, so other apps on the same plan count too.' : 'Your provider has not reported how much of your plan is used.');
+  $('limitsBox').hidden = !u.limits.length;
+  if (changed('limits', u.limits)) $('limits').replaceChildren(...u.limits.map(l => { const bar = el('div', { class: 'bar' }, el('i')); bar.firstChild.style.width = Math.min(100, l.percent) + '%'; return el('div', { class: 'row' }, el('div', { class: 'what' }, el('b', {}, l.name + ': ' + Math.round(l.percent) + '% used'), el('small', {}, l.resets ? 'Resets in ' + l.resets : ''), bar)); }));
+  const c = u.context;
+  $('contextUsed').textContent = !c ? 'Not reported yet' : c.window ? c.used + ' of ' + c.window + ' tokens' : c.used + ' tokens';
+  $('contextBar').hidden = !c || c.percent == null;
+  if (c && c.percent != null) $('contextBar').firstChild.style.width = Math.min(100, c.percent) + '%';
+  $('tokensBox').hidden = !u.session; $('noTokens').hidden = !!u.session;
+  if (u.session && changed('tokens', [u.task, u.session])) $('tokens').replaceChildren(...[['Last request', u.task], ['This conversation', u.session]].filter(r => r[1]).map(([name, t]) => el('tr', {}, el('td', {}, name), el('td', {}, t.input), el('td', {}, t.cached), el('td', {}, t.output))));
+}
+
+// Settings
+const NAMES = () => state.system === 'mac' ? { ctrl: '⌃', alt: '⌥', shift: '⇧', super: '⌘' } : { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', super: 'Win' };
+const pretty = keys => { const n = NAMES(), all = { ...n, control: n.ctrl, option: n.alt, cmd: n.super, command: n.super }; return keys.split('+').map(k => all[k.toLowerCase()] || k.replace(/^Key|^Digit|^Arrow/, '')).join(state.system === 'mac' ? ' ' : ' + '); };
+for (const b of document.querySelectorAll('[data-record]')) b.addEventListener('click', () => { recording = recording === b.dataset.record ? null : b.dataset.record; settings(state); });
+$('update').addEventListener('click', () => send('update'));
+$('auto').addEventListener('click', () => send('autoUpdate'));
+$('quit').addEventListener('click', () => send('quit'));
+function settings(s) {
+  for (const [id, which] of [['keyPanel', 'panel'], ['keyVoice', 'voice']]) { $(id).textContent = recording === which ? 'Press the keys' : pretty(s.shortcuts[which]); $(id).className = recording === which ? 'rec' : ''; }
+  for (const b of document.querySelectorAll('[data-record]')) b.textContent = recording === b.dataset.record ? 'Cancel' : 'Change';
+  const n = s.notice && s.notice.about === 'shortcut' ? s.notice : null;
+  $('keySaid').hidden = !n;
+  if (n) { $('keySaid').textContent = n.text; $('keySaid').className = 'said' + (n.ok ? ' ok' : ''); }
+  $('version').textContent = 'You have version ' + s.version;
+  $('update').textContent = s.update.replace('…', '');
+  $('auto').setAttribute('aria-checked', s.autoUpdate);
+  // Windows cannot install them by itself yet.
+  $('auto').hidden = s.system !== 'mac';
+  $('updates').textContent = s.system === 'mac' ? 'Update automatically' : 'Updates';
+}
+addEventListener('keydown', e => {
+  if (recording) {
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape') { recording = null; return settings(state); }
+    if (/^(Control|Alt|Shift|Meta|OS)/.test(e.code) || /^(Control|Alt|Shift|Meta)$/.test(e.key)) return;
+    const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'super'].filter(Boolean);
+    // Without one of these it would swallow ordinary typing everywhere.
+    if (!mods.some(m => m !== 'shift') && !/^F\d+$/.test(e.code)) return;
+    send('shortcut', [...mods, e.code].join('+'), { which: recording });
+    recording = null;
+    return settings(state);
+  }
+  if (e.key === 'Escape' || (e.key === 'w' && (state && state.system === 'mac' ? e.metaKey : e.ctrlKey))) { e.preventDefault(); send('hide'); }
+}, true);
+
+let toast;
+function show(s) {
+  state = s;
+  home(s); models(s); voice(s); safety(s); usage(s); settings(s);
+  if (s.notice && s.notice.about === 'busy') {
+    $('toast').textContent = s.notice.text; $('toast').hidden = false;
+    clearTimeout(toast); toast = setTimeout(() => { $('toast').hidden = true; send('seen'); }, 5000);
+  }
+}
+addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, #talk')) e.preventDefault(); });
+typed(); go('home'); send('ready');
+</script>
+</body>
+</html>

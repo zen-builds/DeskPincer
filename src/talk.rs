@@ -3,7 +3,9 @@
 //! Everything here runs on the UI's thread.
 
 use crate::agent::Agent;
+use crate::console::Console;
 use crate::control::Control;
+use crate::history::Entry;
 use crate::settings::Settings;
 use crate::ui::{on_ui, Ui};
 use crate::voice::{self, Heard, Listener, Model};
@@ -30,6 +32,9 @@ pub trait Panel {
     fn answer(&self, yes: bool);
     /// Hands over a message, unless the system does not let us work yet.
     fn send(&self, text: String);
+    fn console(&self) -> &Console;
+    /// What was said and done, and what is being done now.
+    fn conversation(&self) -> (Vec<Entry>, Option<String>);
     /// The hint, the microphone button, the chosen model or the leave to do everything changed.
     fn show_voice(&self);
 }
@@ -45,9 +50,9 @@ struct Session {
 }
 
 pub struct Talk {
-    agent: Arc<Agent>,
+    pub agent: Arc<Agent>,
     ctl: Arc<Control>,
-    settings: Arc<Mutex<Settings>>,
+    pub settings: Arc<Mutex<Settings>>,
     session: RefCell<Option<Session>>,
     count: Cell<u64>,
     /// Percentage of the download that has arrived.
@@ -65,6 +70,10 @@ impl Talk {
 
     pub fn is_downloading(&self) -> bool {
         self.downloading.get().is_some()
+    }
+
+    pub fn progress(&self) -> Option<u64> {
+        self.downloading.get()
     }
 
     pub fn chosen(&self) -> Option<String> {
@@ -177,7 +186,7 @@ fn start(ui: &Ui) -> Result<()> {
     let settings = talk.settings.lock().unwrap().clone();
     let engine = process::find_whisper(&settings)?;
     let Some(model) = settings.voice_model.as_deref().and_then(voice::model).filter(|m| m.installed()) else {
-        bail!("To speak instead of typing, choose a model under Voice in the DeskPincer icon's menu. It downloads once and then runs on this computer.");
+        bail!("To speak instead of typing, choose a model under Voice in the control panel or the DeskPincer icon's menu. It downloads once and then runs on this computer.");
     };
     match mic::allowed() {
         Some(true) => {}
