@@ -99,7 +99,8 @@ impl Provider {
     /// Where it is, unless the user says otherwise.
     pub fn usual_address(self) -> &'static str {
         match self {
-            Ollama => "http://localhost:11434",
+            // Not "localhost": Windows tries that over IPv6 first, where Ollama does not listen, and loses two seconds.
+            Ollama => "http://127.0.0.1:11434",
             Anthropic => "https://api.anthropic.com/v1",
             OpenAi => "https://api.openai.com/v1",
             Google => "https://generativelanguage.googleapis.com/v1beta/openai",

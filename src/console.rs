@@ -86,6 +86,7 @@ pub fn open(ui: &Ui) {
         s.notice = None;
     }
     ui.talk().agent.look_for_providers();
+    ui.talk().agent.get_ready();
     if let Some(w) = console.window.get() {
         w.show();
     }

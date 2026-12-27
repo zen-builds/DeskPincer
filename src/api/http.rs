@@ -10,6 +10,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
+/// How long Ollama keeps a model in memory that nobody uses.
+pub const KEEP: &str = "15m";
 const LARGEST: u64 = 64_000_000;
 /// A model on this computer may first have to be loaded, and then thinks as slowly as it does.
 const PATIENCE: Duration = Duration::from_secs(900);
@@ -236,6 +238,17 @@ pub fn ask(reach: &Reach, body: &str, gone: &AtomicBool) -> Result<Value, Troubl
         whole["message"]["tool_calls"] = json!(calls);
     }
     Ok(whole)
+}
+
+/// Has Ollama load the model, if it is not in memory yet. It must ask for as much room as the requests
+/// do, or Ollama loads it again for those.
+pub fn load(reach: &Reach, model: &Model) {
+    let mut body = json!({"model": model.id, "messages": [], "stream": false, "keep_alive": KEEP});
+    if let Some(n) = ollama_holds(reach, model) {
+        body["options"] = json!({"num_ctx": n});
+    }
+    // If this fails, the request itself will say why.
+    let _ = send(reach, "/api/chat", Some(&body.to_string()), PATIENCE);
 }
 
 /// Whether Ollama is there. Quick, because it is asked whenever the menu opens.

@@ -172,6 +172,19 @@ impl Agent {
         });
     }
 
+    /// The user opened a panel, so a request may follow. Not done any earlier, because a model on this
+    /// computer takes up the graphics card, which the user may need for other things.
+    pub fn get_ready(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let mut state = me.state.lock().unwrap();
+            let Some(session) = state.session.as_mut() else { return };
+            let signals = session.wire.get_ready();
+            // If this fails, the request itself will say why.
+            let _ = me.act_on(&mut state, signals);
+        });
+    }
+
     fn start(self: &Arc<Self>, state: &mut State, provider: Provider, path: PathBuf) -> Result<()> {
         let settings = self.settings.lock().unwrap().clone();
         let api = if provider.is_api() { Some(settings.reach(provider)?) } else { None };

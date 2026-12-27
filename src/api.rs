@@ -42,6 +42,7 @@ pub struct Reach {
 struct Inbox {
     texts: Vec<String>,
     stop: Option<u64>,
+    load: bool,
     closed: bool,
 }
 
@@ -242,13 +243,21 @@ impl Runner {
         let mail = self.mail.clone();
         loop {
             {
-                let mut inbox = mail.1.wait_while(mail.0.lock().unwrap(), |i| i.texts.is_empty() && i.stop.is_none() && !i.closed).unwrap();
+                let mut inbox = mail.1.wait_while(mail.0.lock().unwrap(), |i| i.texts.is_empty() && i.stop.is_none() && !i.load && !i.closed).unwrap();
                 if inbox.closed {
                     return None;
                 }
                 if let Some(run) = inbox.stop.take() {
                     drop(inbox);
                     (self.say)(json!({"type": "stopped", "run": run}));
+                    continue;
+                }
+                if std::mem::take(&mut inbox.load) {
+                    // A request may come meanwhile. Ollama has it wait for the same model.
+                    let (reach, model) = (self.reach.clone(), self.model.clone());
+                    std::thread::spawn(move || http::load(&reach, &model));
+                }
+                if inbox.texts.is_empty() {
                     continue;
                 }
             }
@@ -330,6 +339,7 @@ pub fn helper(socket: &str) -> Result<()> {
             match m["type"].as_str() {
                 Some("user") => inbox.texts.extend(m["text"].as_str().map(Into::into)),
                 Some("stop") => inbox.stop = m["run"].as_u64(),
+                Some("load") => inbox.load = true,
                 _ => {}
             }
             post.1.notify_all();
@@ -460,6 +470,15 @@ mod tests {
         assert!(said.contains(&json!({"type": "say", "text": "PELICAN"})));
         assert_eq!(said.last().map(|m| m["type"].clone()), Some(json!("say")));
         assert!(said.iter().any(|m| m["type"] == "usage" && m["fresh"] == 20 && m["output"] == 6));
+    }
+
+    #[test]
+    fn a_model_is_loaded_ahead_with_the_same_room() {
+        let (address, asked) = server(vec![(200, ollama(json!({"role": "assistant", "content": ""})), 0)]);
+        let (r, _) = runner(Provider::Ollama, address);
+        http::load(&r.reach, &r.model);
+        let asked = asked.lock().unwrap();
+        assert!(asked[0].1["messages"] == json!([]) && asked[0].1["options"]["num_ctx"] == json!(8192));
     }
 
     #[test]

@@ -9,9 +9,8 @@ use super::*;
 use crate::provider::Provider;
 use crate::usage::{Report, Tokens};
 use crate::wire::{self, Setup, Signal};
-use objc2::{runtime::AnyObject, AnyThread};
-use objc2_app_kit::*;
-use objc2_foundation::*;
+#[cfg(target_os = "macos")]
+use {objc2::{runtime::AnyObject, AnyThread}, objc2_app_kit::*, objc2_foundation::*};
 use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
 use std::sync::atomic::AtomicU32;
@@ -203,6 +202,7 @@ impl World {
     }
 
     /// Draws part of the screen, so that pictures say the same as the list.
+    #[cfg(target_os = "macos")]
     fn draw(&self, area: Rect, width: usize, height: usize) -> Vec<u8> {
         let rep = unsafe {
             NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
@@ -261,10 +261,62 @@ impl World {
         let stride = rep.bytesPerRow() as usize;
         let bytes = unsafe { std::slice::from_raw_parts(rep.bitmapData(), stride * height) };
         let rgb: Vec<u8> = bytes.chunks(stride).flat_map(|row| row[..width * 4].chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]])).collect();
-        let mut jpeg = vec![];
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 72).encode(&rgb, width as u32, height as u32, image::ExtendedColorType::Rgb8).unwrap();
-        jpeg
+        jpeg(&rgb, width, height)
     }
+
+    /// The same picture as on a Mac, but for the look of the letters.
+    #[cfg(windows)]
+    fn draw(&self, area: Rect, width: usize, height: usize) -> Vec<u8> {
+        use crate::platform::paint::{font, Canvas};
+        use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
+        let mut canvas = Canvas::new(width as i32, height as i32).unwrap();
+        let scale = width as f64 / area.size.width;
+        let place = |f: (f64, f64, f64, f64)| Rect::new(&Point::new((f.0 - area.origin.x) * scale, (f.1 - area.origin.y) * scale), &Size::new(f.2 * scale, f.3 * scale));
+        let fill = |canvas: &mut Canvas, f, radius: f64, c: [f64; 3]| canvas.round_box(place(f), radius * scale, None, c.map(|v| v * 255.0), 1.0);
+        fill(&mut canvas, (0.0, 0.0, SCREEN.0, SCREEN.1), 0.0, [0.97; 3]);
+        if self.app == "Shapes" {
+            for s in SHAPES {
+                let f = (s.2 - 60.0, s.3 - 60.0, 120.0, 120.0);
+                match s.0 {
+                    "circle" => fill(&mut canvas, f, 60.0, s.1),
+                    "square" => fill(&mut canvas, f, 0.0, s.1),
+                    // In thin slices, from the point at the top to the full width at the bottom.
+                    _ => (0..240).for_each(|n| {
+                        let half = n as f64 / 4.0;
+                        fill(&mut canvas, (s.2 - half, f.1 + n as f64 / 2.0, half * 2.0, 1.0), 0.0, s.1);
+                    }),
+                }
+            }
+        }
+        let letters = font(13.0 * scale, 400);
+        for w in self.widgets() {
+            let (x, y, wide, tall) = w.frame;
+            match w.kind {
+                "button" => fill(&mut canvas, w.frame, 0.0, [0.86; 3]),
+                "textfield" => fill(&mut canvas, w.frame, 0.0, [1.0; 3]),
+                "swatch" => fill(&mut canvas, w.frame, 0.0, [0.95, 0.5, 0.1]),
+                "checkbox" => fill(&mut canvas, (x, y + 4.0, 16.0, 16.0), 0.0, if w.value == "1" { [0.1, 0.45, 0.95] } else { [0.8; 3] }),
+                _ => {}
+            }
+            let text = if w.kind == "textfield" { &w.value } else { &w.label };
+            let indent = if w.kind == "checkbox" { 24.0 } else { 4.0 };
+            let r = place((x + indent, y, wide - indent, tall));
+            let (left, top) = (r.origin.x.round() as i32, r.origin.y.round() as i32);
+            let bounds = RECT { left, top, right: left + r.size.width.round() as i32, bottom: top + r.size.height.round() as i32 };
+            if !text.is_empty() {
+                canvas.write(text, letters, [0.0; 3], bounds, DT_SINGLELINE | DT_VCENTER);
+            }
+        }
+        let _ = unsafe { DeleteObject(letters.into()) };
+        let rgb: Vec<u8> = canvas.pixels().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        jpeg(&rgb, width, height)
+    }
+}
+
+fn jpeg(rgb: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut jpeg = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 72).encode(rgb, width as u32, height as u32, image::ExtendedColorType::Rgb8).unwrap();
+    jpeg
 }
 
 #[derive(Default)]
@@ -487,8 +539,10 @@ const TASKS: [Task; 6] = [
     },
 ];
 
-/// Runs one task in a conversation of its own.
-fn run(provider: Provider, way: Way, task: &Task) -> Value {
+/// Runs tasks one after the other in a single conversation, and hands over each result as it comes.
+fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value)) {
+    let mut tasks = tasks.iter();
+    let mut task = *tasks.next().unwrap();
     let desk = Arc::new(Pretend { way, inner: Mutex::new(Inner { world: World::open(task.front), ..Default::default() }) });
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let socket = std::env::temp_dir().join(format!("dpb-{}-{}.sock", std::process::id(), COUNT.fetch_add(1, SeqCst)));
@@ -496,7 +550,10 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
     crate::mcp::serve(&socket, desk.clone(), pid.clone()).unwrap();
     let folder = std::env::temp_dir().join("deskpincer-bench");
     std::fs::create_dir_all(&folder).unwrap();
-    let settings = crate::settings::Settings::default();
+    let mut settings = crate::settings::Settings::default();
+    if let Some(n) = std::env::var("DESKPINCER_BENCH_CONTEXT").ok().and_then(|n| n.parse().ok()) {
+        settings.ollama_context = n;
+    }
     let program = settings.program(provider).or_else(|| provider.is_api().then(|| std::env::var_os("DESKPINCER_TEST_BRIDGE").expect("DESKPINCER_TEST_BRIDGE").into())).or_else(|| crate::process::find_programs(&[provider.id()]).remove(0)).expect("the provider is not installed");
     let mut command = crate::process::agent_command(&program);
     let api = provider.is_api().then(|| settings.reach(provider).unwrap());
@@ -518,10 +575,20 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
     let (mut said, mut total, mut limits, mut problem, mut cost) = (String::new(), Tokens::default(), String::new(), None, None);
     // Claude Code names each answer, sometimes in several messages. The others report usage once for each.
     let (mut answers, mut reports, mut model) = (std::collections::BTreeSet::new(), 0, None);
-    let begun = Instant::now();
+    let (mut before, mut reports_before, mut answers_before) = (Tokens::default(), 0, 0);
+    let mut begun = Instant::now();
     let mut signals = wire.open();
     signals.extend(wire.prompt(requests.next().unwrap().to_string()));
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    macro_rules! result {
+        () => {{
+            let ms = begun.elapsed().as_millis() as u64;
+            let inner = desk.inner.lock().unwrap();
+            let requests = if answers.is_empty() { reports - reports_before } else { answers.len() - answers_before };
+            json!({"provider": provider.id(), "way": format!("{way:?}"), "task": task.name, "right": problem.is_none() && (task.right)(&inner.world, &said), "fresh": total.fresh - before.fresh, "cached": total.cached - before.cached, "output": total.output - before.output,
+                "calls": inner.calls, "pictures": inner.pictures, "letters": inner.letters, "cost": cost, "ms": ms, "requests": requests, "model": model, "said": said, "problem": problem, "limits": limits})
+        }};
+    }
     'talk: loop {
         let mut over = false;
         for s in signals.drain(..) {
@@ -542,13 +609,24 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
             }
         }
         if over {
-            match requests.next() {
-                Some(r) => {
-                    signals = wire.prompt(r.to_string());
-                    continue;
-                }
-                None => break,
+            if let Some(r) = requests.next() {
+                signals = wire.prompt(r.to_string());
+                continue;
             }
+            let Some(next) = tasks.next() else { break };
+            each(result!());
+            // The user turns to something else. What the model remembers stays.
+            (before, reports_before, answers_before) = (total, reports, answers.len());
+            task = next;
+            said.clear();
+            let mut inner = desk.inner.lock().unwrap();
+            inner.world = World::open(task.front);
+            (inner.calls, inner.pictures, inner.letters) = (0, 0, 0);
+            drop(inner);
+            requests = task.says.iter();
+            begun = Instant::now();
+            signals = wire.prompt(requests.next().unwrap().to_string());
+            continue;
         }
         let Some(Ok(line)) = lines.next() else {
             problem = Some("it ended early".into());
@@ -560,13 +638,10 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
         answers.extend(m["message"]["id"].as_str().filter(|_| m["type"] == "assistant").map(String::from));
         signals = wire.receive(&m);
     }
-    let ms = begun.elapsed().as_millis() as u64;
+    each(result!());
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::remove_file(&socket);
-    let inner = desk.inner.lock().unwrap();
-    json!({"provider": provider.id(), "way": format!("{way:?}"), "task": task.name, "right": problem.is_none() && (task.right)(&inner.world, &said), "fresh": total.fresh, "cached": total.cached, "output": total.output,
-        "calls": inner.calls, "pictures": inner.pictures, "letters": inner.letters, "cost": cost, "ms": ms, "requests": if answers.is_empty() { reports } else { answers.len() }, "model": model, "said": said, "problem": problem, "limits": limits})
 }
 
 #[test]
@@ -578,17 +653,28 @@ fn measure() {
     let ways = std::env::var("DESKPINCER_BENCH_WAYS").unwrap_or("Before,Normal,Low".into());
     let mut log = std::env::var_os("DESKPINCER_BENCH_LOG").map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap());
     let mut all = vec![];
-    for _ in 0..rounds {
-        for task in TASKS.iter().filter(|t| only.as_deref().is_none_or(|o| o == t.name)) {
-            // One after the other, so that all three meet the same conditions.
-            for way in [Way::Before, Way::Normal, Way::Low].into_iter().filter(|w| ways.contains(&format!("{w:?}"))) {
-                let r = run(provider, way, task);
-                println!("{r}");
-                if let Some(log) = &mut log {
-                    writeln!(log, "{r}").unwrap();
+    let mut keep = |r: Value| {
+        println!("{r}");
+        if let Some(log) = &mut log {
+            writeln!(log, "{r}").unwrap();
+        }
+        // A model on this computer costs nothing, and giving up is part of how good it is.
+        assert!(r["problem"].is_null() || provider == Provider::Ollama, "the provider could not go on: {}", r["problem"]);
+        all.push(r);
+    };
+    let tasks: Vec<_> = TASKS.iter().filter(|t| only.as_deref().is_none_or(|o| o == t.name)).collect();
+    let chosen = || [Way::Before, Way::Normal, Way::Low].into_iter().filter(|w| ways.contains(&format!("{w:?}")));
+    if std::env::var_os("DESKPINCER_BENCH_ONE_TALK").is_some() {
+        for way in chosen() {
+            run(provider, way, &tasks.repeat(rounds), &mut keep);
+        }
+    } else {
+        for _ in 0..rounds {
+            for task in &tasks {
+                // One after the other, so that all three meet the same conditions.
+                for way in chosen() {
+                    run(provider, way, &[*task], &mut keep);
                 }
-                assert!(r["problem"].is_null(), "the provider could not go on: {}", r["problem"]);
-                all.push(r);
             }
         }
     }
@@ -612,6 +698,19 @@ fn measure() {
             }
         }
         row("all", way, of(None));
+    }
+}
+
+/// Saves what the model gets to see, to check by eye.
+#[test]
+#[ignore = "writes pictures to DESKPINCER_BENCH_PICTURES"]
+fn save_pictures() {
+    let folder = std::path::PathBuf::from(std::env::var_os("DESKPINCER_BENCH_PICTURES").expect("DESKPINCER_BENCH_PICTURES"));
+    for (app, page) in [("Preferences", "Appearance"), ("Mail", "26"), ("Contacts", "new"), ("Shop", ""), ("Shapes", "")] {
+        let mut inner = Inner { world: World::open(app), ..Default::default() };
+        inner.world.page = page.into();
+        let shot = inner.take(Rect::new(&Point::new(0.0, 0.0), &Size::new(SCREEN.0, SCREEN.1)), scene::picture_side(false), 1.0);
+        std::fs::write(folder.join(format!("{app}.jpg")), shot.jpeg).unwrap();
     }
 }
 
