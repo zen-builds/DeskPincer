@@ -376,7 +376,7 @@ impl Desktop {
             bail!("Stopped.");
         }
         self.ctl.emit(Event::Pointer(p.x, p.y));
-        let covered = self.ctl.panel_frame.lock().unwrap().is_some_and(|r| r.contains(&p));
+        let covered = self.ctl.is_ours(&p);
         if covered {
             self.ctl.emit(Event::PassThrough(true));
             std::thread::sleep(Duration::from_millis(60));

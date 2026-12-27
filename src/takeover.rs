@@ -58,7 +58,7 @@ impl Hands {
                 (self.travelled > TRAVEL).then_some("You took over.")
             }
             Touch::Button => {
-                let on_panel = ctl.panel_frame.lock().unwrap().is_some_and(|r| r.contains(&p));
+                let on_panel = ctl.is_ours(&p);
                 (!on_panel).then_some("You took over.")
             }
         }

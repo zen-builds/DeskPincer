@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     fn claude() -> Claude {
-        let setup = Setup { bridge: "/app".into(), socket: "/sock".into(), folder: "/dir".into(), prompt: "P".into(), model: None, effort: "medium".into(), low: false };
+        let setup = Setup { bridge: "/app".into(), socket: "/sock".into(), folder: "/dir".into(), prompt: "P".into(), model: None, effort: "medium".into(), low: false, api: None };
         prepare(&mut Command::new("claude"), &setup)
     }
 

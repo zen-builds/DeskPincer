@@ -7,6 +7,7 @@
 mod acp;
 mod claude;
 mod codex;
+mod direct;
 
 use crate::provider::Provider;
 use crate::usage::Report;
@@ -35,6 +36,8 @@ pub struct Setup {
     pub effort: String,
     /// See `Settings::low_tokens`.
     pub low: bool,
+    /// For the providers that our own helper talks to.
+    pub api: Option<crate::api::Reach>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -73,6 +76,7 @@ pub fn prepare(provider: Provider, command: &mut Command, setup: Setup) -> Resul
         Provider::Claude => Box::new(claude::prepare(command, &setup)),
         Provider::Codex => Box::new(codex::prepare(command, setup)),
         Provider::Gemini | Provider::Copilot | Provider::OpenCode => Box::new(acp::prepare(provider, command, setup)?),
+        _ => Box::new(direct::prepare(provider, command, &setup)),
     })
 }
 

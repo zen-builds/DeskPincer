@@ -494,8 +494,9 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
     let folder = std::env::temp_dir().join("deskpincer-bench");
     std::fs::create_dir_all(&folder).unwrap();
     let settings = crate::settings::Settings::default();
-    let program = settings.program(provider).or_else(|| crate::process::find_programs(&[provider.id()]).remove(0)).expect("the provider is not installed");
+    let program = settings.program(provider).or_else(|| provider.is_api().then(|| std::env::var_os("DESKPINCER_TEST_BRIDGE").expect("DESKPINCER_TEST_BRIDGE").into())).or_else(|| crate::process::find_programs(&[provider.id()]).remove(0)).expect("the provider is not installed");
     let mut command = crate::process::agent_command(&program);
+    let api = provider.is_api().then(|| settings.reach(provider).unwrap());
     let mut wire = wire::prepare(provider, &mut command, Setup {
         bridge: std::env::var_os("DESKPINCER_TEST_BRIDGE").expect("DESKPINCER_TEST_BRIDGE").into(),
         socket: socket.clone(),
@@ -504,6 +505,7 @@ fn run(provider: Provider, way: Way, task: &Task) -> Value {
         model: std::env::var("DESKPINCER_TEST_MODEL").ok().or(settings.model_for(provider)),
         effort: if way == Way::Low { "low".into() } else { settings.effort },
         low: way == Way::Low,
+        api,
     })
     .unwrap();
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();

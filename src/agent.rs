@@ -133,7 +133,7 @@ impl Agent {
             let late = || me.state.lock().unwrap().resets != resets;
             let Some(path) = path else {
                 if !late() {
-                    me.ctl.emit(Event::Account(format!("{} is not installed", provider.name())));
+                    me.ctl.emit(Event::Account(format!("{} is {}", provider.name(), provider.absent())));
                     me.ctl.emit(Event::Problem(provider.missing()));
                 }
                 return;
@@ -153,6 +153,16 @@ impl Agent {
                     None => "Using Claude Code".into(),
                 }));
             }
+            // macOS may ask the user about the key. That must not hold up a stop, so it is fetched before the lock.
+            if provider.is_api() {
+                let settings = me.settings.lock().unwrap().clone();
+                if let Err(e) = settings.reach(provider) {
+                    if !late() {
+                        me.ctl.emit(Event::Problem(format!("{e:#}")));
+                    }
+                    return;
+                }
+            }
             let mut state = me.state.lock().unwrap();
             if state.session.is_none() && state.resets == resets {
                 if let Err(e) = me.start(&mut state, provider, path) {
@@ -164,6 +174,7 @@ impl Agent {
 
     fn start(self: &Arc<Self>, state: &mut State, provider: Provider, path: PathBuf) -> Result<()> {
         let settings = self.settings.lock().unwrap().clone();
+        let api = if provider.is_api() { Some(settings.reach(provider)?) } else { None };
         let mut cmd = agent_command(&path);
         let mut wire = wire::prepare(provider, &mut cmd, Setup {
             bridge: bridge()?,
@@ -173,6 +184,7 @@ impl Agent {
             model: settings.model_for(provider),
             effort: if settings.low_tokens { "low".into() } else { settings.effort },
             low: settings.low_tokens,
+            api,
         })?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().with_context(|| format!("Could not start {}", path.display()))?;
@@ -197,7 +209,10 @@ impl Agent {
             }
             me.ended(serial, errors.join().unwrap_or_default());
         });
-        self.count(|u| u.new_session(provider.name(), settings.low_tokens));
+        self.count(|u| {
+            u.new_session(provider.name(), settings.low_tokens);
+            u.billing = provider.billing();
+        });
         let first = wire.open();
         state.session = Some(Session { child, leash, stdin, wire, provider, serial });
         self.act_on(state, first)
@@ -215,11 +230,18 @@ impl Agent {
     }
 
     pub fn choose_model(self: &Arc<Self>, model: &str) {
+        // One that could not start still has its place in the settings.
         let running = self.state.lock().unwrap().session.as_ref().map(|s| s.provider);
-        let Some(provider) = running else { return };
+        let chosen = || self.settings.lock().unwrap().provider.as_deref().and_then(Provider::from_id);
+        let Some(provider) = running.or_else(chosen) else { return };
+        self.change(|s| s.set_model(provider, model));
+    }
+
+    /// Changes settings that take a new conversation.
+    pub fn change(self: &Arc<Self>, change: impl FnOnce(&mut Settings)) {
         {
             let mut s = self.settings.lock().unwrap();
-            s.set_model(provider, model);
+            change(&mut s);
             let _ = s.save();
         }
         self.reset();

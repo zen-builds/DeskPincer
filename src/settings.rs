@@ -1,7 +1,7 @@
 use crate::provider::Provider;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -41,6 +41,14 @@ pub struct Settings {
     /// The same for the other providers.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub provider_paths: BTreeMap<String, PathBuf>,
+    /// Where Ollama or a custom server is, if not in the usual place.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub addresses: BTreeMap<String, String>,
+    /// The providers with a saved API key. The keys themselves are never in this file, see `secrets.rs`.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub keys: BTreeSet<String>,
+    /// How many tokens Ollama may keep in mind. More takes more memory.
+    pub ollama_context: u64,
 }
 
 impl Default for Settings {
@@ -61,6 +69,9 @@ impl Default for Settings {
             whisper_path: None,
             claude_path: None,
             provider_paths: BTreeMap::new(),
+            addresses: BTreeMap::new(),
+            keys: BTreeSet::new(),
+            ollama_context: 32_768,
         }
     }
 }
@@ -76,6 +87,17 @@ impl Settings {
         } else {
             self.models.insert(provider.id().into(), model.into());
         }
+    }
+
+    /// Where to reach a provider that our helper talks to.
+    pub fn address(&self, provider: Provider) -> String {
+        self.addresses.get(provider.id()).filter(|_| provider.has_address()).cloned().unwrap_or_else(|| provider.usual_address().into())
+    }
+
+    /// The same with the key, if there is one. May wait for the user, see `secrets.rs`.
+    pub fn reach(&self, provider: Provider) -> Result<crate::api::Reach> {
+        let key = if self.keys.contains(provider.id()) { Some(crate::secrets::get(provider)?) } else { None };
+        Ok(crate::api::Reach { provider, address: self.address(provider), key, context: self.ollama_context.max(4096) })
     }
 
     /// Where the user says the provider's program is.

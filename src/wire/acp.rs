@@ -295,7 +295,7 @@ mod tests {
 
     fn acp(provider: Provider, model: Option<&str>) -> Acp {
         let folder = std::env::temp_dir();
-        let setup = Setup { bridge: "/app".into(), socket: "/sock".into(), folder, prompt: "P".into(), model: model.map(Into::into), effort: "medium".into(), low: false };
+        let setup = Setup { bridge: "/app".into(), socket: "/sock".into(), folder, prompt: "P".into(), model: model.map(Into::into), effort: "medium".into(), low: false, api: None };
         prepare(provider, &mut Command::new("x"), setup).unwrap()
     }
 
