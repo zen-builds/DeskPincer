@@ -962,6 +962,7 @@ impl Ui {
     }
 
     fn show(&self) {
+        self.controller.ivars().agent.get_ready();
         // The display it was on may have been unplugged.
         let f = self.panel.frame();
         let inside = |s: NSRect| {

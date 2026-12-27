@@ -98,7 +98,7 @@ impl Request<'_> {
             }
         }
         let tools = self.tools(|n, d, p| json!({"type": "function", "function": {"name": n, "description": d, "parameters": p}}));
-        let mut body = json!({"model": self.model.id, "messages": messages, "tools": tools, "stream": true, "keep_alive": "15m"});
+        let mut body = json!({"model": self.model.id, "messages": messages, "tools": tools, "stream": true, "keep_alive": http::KEEP});
         // Without this, Ollama may keep so little that it forgets the instructions.
         if let Some(n) = http::ollama_holds(self.reach, self.model) {
             body["options"] = json!({"num_ctx": n});

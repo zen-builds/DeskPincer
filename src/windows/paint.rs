@@ -96,7 +96,8 @@ impl Canvas {
         }
     }
 
-    fn pixels(&mut self) -> &mut [u8] {
+    /// Four bytes each: blue, green, red and how opaque it is.
+    pub fn pixels(&mut self) -> &mut [u8] {
         unsafe { std::slice::from_raw_parts_mut(self.bits, self.w as usize * self.h as usize * 4) }
     }
 

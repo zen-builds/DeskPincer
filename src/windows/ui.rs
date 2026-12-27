@@ -763,6 +763,7 @@ impl Ui {
     }
 
     fn show(&self) {
+        self.agent.get_ready();
         // The display it was on may have been unplugged.
         let (left, bottom) = self.anchor.get();
         let row = RECT { left, top: bottom - self.px(ROW), right: left + self.px(WIDTH), bottom };

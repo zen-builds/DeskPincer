@@ -661,7 +661,7 @@ impl Tools for Desktop {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[path = "bench/mod.rs"]
 mod bench;
 

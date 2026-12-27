@@ -66,6 +66,10 @@ pub trait Wire: Send {
     fn prompt(&mut self, text: String) -> Vec<Signal>;
     /// Asks the provider to stop. `Done` confirms it, now or later.
     fn interrupt(&mut self, run: u64) -> Vec<Signal>;
+    /// The user is about to write something.
+    fn get_ready(&mut self) -> Vec<Signal> {
+        vec![]
+    }
     fn receive(&mut self, message: &Value) -> Vec<Signal>;
 }
 

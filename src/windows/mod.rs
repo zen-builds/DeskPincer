@@ -7,7 +7,7 @@ pub mod input;
 pub mod keys;
 pub mod mic;
 mod motion;
-mod paint;
+pub mod paint;
 pub mod process;
 pub mod ui;
 pub mod update;

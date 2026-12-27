@@ -88,6 +88,8 @@ Choose who does the thinking under **Models** in the control panel, or under **P
 
 Models on your own computer are slower and make more mistakes than the large ones, so expect them to manage simple tasks. **Context length** in the control panel sets how much Ollama keeps in mind, 32k tokens unless you change it. More takes more memory, and with much less it forgets what it was doing. If Ollama runs on another computer, enter its address there.
 
+DeskPincer has Ollama load the model when you open a panel, so that the first request does not have to wait for it. After 15 minutes without use, Ollama frees the memory again.
+
 ### Your own API key
 
 Choose the service in the control panel, paste the key and click Connect. DeskPincer checks it, then lists the models. You pay the service for what you use, and work on the screen takes many tokens, so set a spending limit there.
@@ -260,7 +262,7 @@ cargo build
 DESKPINCER_TEST_BRIDGE=$PWD/target/debug/deskpincer DESKPINCER_BENCH_ROUNDS=3 cargo test measure -- --ignored --nocapture
 ```
 
-`DESKPINCER_TEST_PROVIDER=codex` measures Codex, `DESKPINCER_BENCH_TASK="settings"` runs one task, and `DESKPINCER_BENCH_LOG=file.jsonl` keeps every run. The tasks, and what 0.4.1 sent, are in `src/bench/`. `cargo test bench` compares the size of what is sent without using any tokens.
+`DESKPINCER_TEST_PROVIDER=codex` measures Codex, `DESKPINCER_BENCH_TASK="settings"` runs one task, `DESKPINCER_BENCH_ONE_TALK=1` runs all of them in one conversation, `DESKPINCER_BENCH_CONTEXT=65536` changes the context length for Ollama, and `DESKPINCER_BENCH_LOG=file.jsonl` keeps every run. The tasks, and what 0.4.1 sent, are in `src/bench/`. `cargo test bench` compares the size of what is sent without using any tokens.
 
 ## Settings
 

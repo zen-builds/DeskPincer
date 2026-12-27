@@ -45,6 +45,11 @@ impl Wire for Direct {
         vec![Signal::Send(json!({"type": "stop", "run": run}))]
     }
 
+    fn get_ready(&mut self) -> Vec<Signal> {
+        // Only a model on this computer has to be loaded first.
+        if self.provider == Provider::Ollama { vec![Signal::Send(json!({"type": "load"}))] } else { vec![] }
+    }
+
     fn receive(&mut self, m: &Value) -> Vec<Signal> {
         let text = |key: &str| m[key].as_str().unwrap_or_default().to_string();
         match m["type"].as_str() {
