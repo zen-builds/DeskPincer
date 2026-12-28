@@ -481,7 +481,7 @@ impl Tools for Pretend {
                 let (a, b) = (shot.to_screen(x, y), shot.to_screen((x + w).min(shot.width as f64), (y + h).min(shot.height as f64)));
                 let side = if way == Way::Before { 1440.0 } else { scene::picture_side(false) };
                 let zoomed = me.take(Rect::new(&a, &Size::new(b.x - a.x, b.y - a.y)), side, 2.0);
-                Ok(vec![text("Zoomed in. Click positions still refer to the full screenshot."), picture_of(&zoomed)])
+                Ok(vec![text(scene::zoom_note((x, y), (x + w).min(shot.width as f64) - x, (zoomed.width, zoomed.height))), picture_of(&zoomed)])
             }),
             "act" => serde_json::from_value::<ActArgs>(args).map_err(anyhow::Error::from).map(|a| {
                 let total = a.actions.len();

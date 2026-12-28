@@ -216,6 +216,20 @@ impl El {
     }
 
     /// Only fetch children after the tree reader has checked visibility and its budget.
+    /// Whether a browser lists its page yet, with something in it.
+    pub fn has_page(&self) -> bool {
+        let mut stack = vec![self.clone()];
+        for _ in 0..200 {
+            let Some(el) = stack.pop() else { break };
+            let inside = el.children();
+            if el.cached_role() == "AXWebArea" && !inside.is_empty() {
+                return true;
+            }
+            stack.extend(inside);
+        }
+        false
+    }
+
     pub fn tree_children(&self, role: &str) -> Vec<El> {
         if matches!(role, "AXStaticText" | "AXImage") { vec![] } else { self.children() }
     }

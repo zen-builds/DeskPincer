@@ -5,8 +5,8 @@ use super::input;
 use crate::geom::{Point, Rect, Size};
 use anyhow::{anyhow, bail, Result};
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -205,8 +205,19 @@ impl App {
         El::focused().filter(|e| e.pid() != Some(std::process::id()))
     }
 
-    /// Apps notice UI Automation by themselves here.
-    pub fn wake(&self) {}
+    /// Apps notice UI Automation by themselves here, but Chromium and Electron only start listing their
+    /// page once first asked. Without this short wait, the first list has nothing but the window's buttons.
+    pub fn wake(&self) {
+        static AWAKE: Mutex<Vec<isize>> = Mutex::new(vec![]);
+        if AWAKE.lock().unwrap().contains(&self.hwnd) || !class_of(self.hwnd()).starts_with("Chrome_WidgetWin") {
+            return;
+        }
+        let end = Instant::now() + Duration::from_millis(600);
+        while !self.window().is_some_and(|w| w.has_page()) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        AWAKE.lock().unwrap().push(self.hwnd);
+    }
 
     /// Checks a menu path before the user is asked about it.
     pub fn check_menu(&self, path: &[String]) -> Result<()> {

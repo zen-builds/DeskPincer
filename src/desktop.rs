@@ -250,7 +250,7 @@ impl Desktop {
             let b = shot.to_screen((x + w).min(shot.width as f64), (y + h).min(shot.height as f64));
             let area = Rect::new(&a, &Size::new(b.x - a.x, b.y - a.y));
             let zoomed = capture::capture(center(area), Some(area), scene::picture_side(false))?;
-            return Ok(vec![text("Zoomed in. Click positions still refer to the full screenshot."), picture_of(&zoomed)]);
+            return Ok(vec![text(scene::zoom_note((x, y), (x + w).min(shot.width as f64) - x, (zoomed.width, zoomed.height))), picture_of(&zoomed)]);
         }
         // To save tokens, a look also starts with the list alone if that says enough.
         let picture = args.screenshot.or(if self.ctl.low_tokens.load(SeqCst) { None } else { Some(true) });
