@@ -198,6 +198,13 @@ impl Ear {
         cues
     }
 
+    /// Drops what was heard just now, but not how loud the room is.
+    fn forget(&mut self) {
+        self.rest.clear();
+        self.sound.clear();
+        self.loud = 0;
+    }
+
     fn judge(&mut self, frame: &[f32]) -> Option<Cue> {
         let level = (frame.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / frame.len() as f64).sqrt();
         self.recent.push_back(level);
@@ -278,7 +285,7 @@ impl Whisper {
     }
 }
 
-fn wav(sound: &[f32], rate: usize) -> Vec<u8> {
+pub fn wav(sound: &[f32], rate: usize) -> Vec<u8> {
     let length = sound.len() as u32 * 2;
     let mut w = Vec::with_capacity(44 + length as usize);
     w.extend(b"RIFF");
@@ -297,7 +304,8 @@ fn wav(sound: &[f32], rate: usize) -> Vec<u8> {
     w
 }
 
-fn bare(text: &str) -> String {
+/// Only the words, in lower case.
+pub fn bare(text: &str) -> String {
     let words: Vec<String> = text.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()).collect();
     words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
@@ -339,12 +347,12 @@ pub enum Heard {
 pub struct Listener(Arc<AtomicBool>);
 
 impl Listener {
-    /// `tell` runs on the listener's own thread.
-    pub fn start(engine: PathBuf, model: &'static Model, language: String, input: Option<String>, hint: impl Fn() -> String + Send + 'static, tell: impl Fn(Heard) + Send + 'static) -> Self {
+    /// While `deaf` says so, it does not listen. `tell` runs on the listener's own thread.
+    pub fn start(engine: PathBuf, model: &'static Model, language: String, input: Option<String>, hint: impl Fn() -> String + Send + 'static, deaf: impl Fn() -> bool + Send + 'static, tell: impl Fn(Heard) + Send + 'static) -> Self {
         let on = Arc::new(AtomicBool::new(true));
         let still = on.clone();
         std::thread::spawn(move || {
-            if let Err(e) = listen(&still, &engine, model, &language, input.as_deref(), hint, &tell) {
+            if let Err(e) = listen(&still, &engine, model, &language, input.as_deref(), hint, deaf, &tell) {
                 tell(Heard::Ended(e.to_string()));
             }
         });
@@ -358,7 +366,7 @@ impl Drop for Listener {
     }
 }
 
-fn listen(on: &AtomicBool, engine: &Path, model: &Model, language: &str, input: Option<&str>, hint: impl Fn() -> String, tell: &impl Fn(Heard)) -> Result<()> {
+fn listen(on: &AtomicBool, engine: &Path, model: &Model, language: &str, input: Option<&str>, hint: impl Fn() -> String, deaf: impl Fn() -> bool, tell: &impl Fn(Heard)) -> Result<()> {
     let mut mic = Microphone::open(input)?;
     let mut ear = Ear::new(mic.rate);
     // What is said while the model loads waits in the channel.
@@ -391,6 +399,10 @@ fn listen(on: &AtomicBool, engine: &Path, model: &Model, language: &str, input: 
         };
         last_sound = Instant::now();
         samples.extend(mic.sound.try_iter().flatten());
+        if !ear.speaking && deaf() {
+            ear.forget();
+            continue;
+        }
         for cue in ear.hear(&samples) {
             match cue {
                 Cue::Started => {

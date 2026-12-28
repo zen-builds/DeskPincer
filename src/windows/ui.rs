@@ -794,6 +794,7 @@ impl Ui {
     }
 
     fn escape(&self) {
+        self.talk.narrator.speech.hush();
         if self.ctl.busy.load(SeqCst) || self.ctl.just_stopped() {
             self.let_go()
         } else if !talk::stop(self) {
@@ -846,6 +847,7 @@ impl Ui {
     fn handle(&self, e: Event) {
         let mut view = self.view.borrow().clone();
         let mut raise = false;
+        self.talk.follow(&e);
         self.history.borrow_mut().record(&e);
         if matches!(e, Event::Working(_) | Event::Reply(_) | Event::Stopped(_) | Event::Problem(_)) {
             self.needs_mic.set(false);

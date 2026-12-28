@@ -14,7 +14,7 @@ use crate::shortcuts::{self, Shortcut};
 use crate::talk::{self, Panel};
 use crate::ui::{on_ui, Ui};
 use crate::usage::{self, Usage};
-use crate::{apps, mic, secrets, trust, update, voice};
+use crate::{apps, mic, process, secrets, speech, trust, update, voice};
 use serde_json::{json, Value};
 use std::cell::{OnceCell, RefCell};
 use std::sync::atomic::Ordering::SeqCst;
@@ -151,6 +151,16 @@ fn state(ui: &Ui) -> Value {
             "hasAddress": p.has_address(), "address": if p.has_address() { settings.address(p) } else { String::new() }, "usual": p.usual_address(),
         })
     });
+    let speakers: Vec<_> = speech::modules()
+        .into_iter()
+        .map(|(id, m)| match m {
+            Ok(m) => {
+                let ready = id != speech::KOKORO || !cfg!(windows) || process::kokoro_installed();
+                json!({"id": id, "name": m.name, "about": m.about, "installed": ready, "voices": m.voices.iter().map(|v| json!([v.id, v.name])).collect::<Vec<_>>()})
+            }
+            Err(e) => json!({"id": id, "name": id, "problem": e.to_string()}),
+        })
+        .collect();
     let u = &s.usage;
     let now = usage::now();
     let tokens = |t: Option<usage::Tokens>| t.map(|t| json!({"new": usage::long(t.new()), "input": usage::long(t.fresh), "output": usage::long(t.output), "cached": usage::long(t.cached)}));
@@ -170,8 +180,10 @@ fn state(ui: &Ui) -> Value {
         "effort": settings.effort, "lowTokens": ctl.low_tokens.load(SeqCst), "context": settings.ollama_context,
         "voice": {
             "models": voice::MODELS.iter().map(|m| json!({"id": m.id, "title": m.title(), "installed": m.installed()})).collect::<Vec<_>>(),
-            "model": settings.voice_model, "on": talk.is_on(), "progress": talk.progress(),
+            "model": settings.voice_model, "on": talk.is_on(), "progress": talk.progress(false),
             "inputs": s.inputs.iter().map(|i| json!([i.id, i.name])).collect::<Vec<_>>(), "input": settings.voice_input, "language": settings.voice_language,
+            "speakers": speakers, "speaker": settings.speaker, "speakerProgress": talk.progress(true),
+            "speakerVoice": settings.speaker.as_ref().and_then(|s| settings.speaker_voices.get(s)), "headphones": settings.headphones,
         },
         "allowAll": ctl.allow_all.load(SeqCst), "canAllowAll": trust::available(ui),
         "takeover": settings.takeover, "autoUpdate": settings.auto_update, "update": update::menu_title(),
@@ -286,6 +298,14 @@ fn obey(ui: &Ui, message: &str) {
             }
         }
         "input" => talk::pick_input(ui, m["value"].as_str().filter(|v| !v.is_empty()).map(Into::into)),
+        "speaker" => talk::pick_speaker(ui, value),
+        "speakerVoice" if !value.is_empty() => talk::pick_speaker_voice(ui, value),
+        "headphones" => save(&|s| s.headphones = !s.headphones),
+        "speakerFolder" => {
+            if let Ok(folder) = speech::folder() {
+                let _ = apps::open_url(&folder.to_string_lossy());
+            }
+        }
         "language" if !value.is_empty() && value.len() <= 8 => {
             save(&|s| s.voice_language = value.into());
             talk::stop(ui);

@@ -5,10 +5,12 @@ pub mod console;
 pub mod hooks;
 pub mod input;
 pub mod keys;
+mod kokoro;
 pub mod mic;
 mod motion;
 pub mod paint;
 pub mod process;
+pub mod speaker;
 pub mod ui;
 pub mod update;
 

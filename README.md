@@ -159,6 +159,64 @@ Your words appear as you speak if the computer is quick enough, and a pause of a
 
 [Whisper](https://github.com/ggml-org/whisper.cpp) runs on your computer, and only while the microphone is on. Macs run it on the graphics chip. On Windows it runs on the processor, so the large models can lag. If you have a faster build of `whisper-server`, such as one for an NVIDIA card, set [`whisper_path`](#settings) to it. If the engine does not start on Windows, install the [Microsoft Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
+### Talking back
+
+DeskPincer can also read its replies and questions out. It is off until you choose a voice under **Voice** in the control panel. It reads what it has to say at the end, not each step, and leaves out code and very long text, which the panel shows.
+
+- **[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)** (Windows, English, 344 MB) downloads once and then runs on the processor, inside DeskPincer. The first words come about a second after the reply.
+- **Your own**, on Windows and macOS: see below.
+
+Over loudspeakers the microphone would hear DeskPincer and take it for you, so it does not listen while it talks. Click the microphone to silence it. If you wear headphones, turn on **I use headphones**: then you can interrupt it by speaking.
+
+### Add your own voice
+
+A voice is a folder in `voices` in the [settings folder](#settings), with a file called `voice.json`. **Open folder** under **Voice** takes you there. There are two ways to connect one.
+
+**A server** that speaks [OpenAI's speech API](https://platform.openai.com/docs/api-reference/audio/createSpeech), as most projects offer. It keeps its model loaded, and can be on another computer:
+
+```json
+{
+  "name": "My voice",
+  "about": "Runs on the PC upstairs",
+  "address": "http://192.168.1.20:8880/v1",
+  "model": "kokoro",
+  "voices": [{ "id": "af_bella", "name": "Bella" }, { "id": "bm_george", "name": "George" }]
+}
+```
+
+DeskPincer sends `{"model", "input", "voice", "response_format": "wav"}` to `/audio/speech` below that address and plays the WAV file that comes back. To have DeskPincer start the server and end it again, add the program and let it choose the port:
+
+```json
+{
+  "name": "My voice",
+  "program": "python",
+  "args": ["{folder}/server.py", "--port", "{port}"],
+  "address": "http://127.0.0.1:{port}/v1"
+}
+```
+
+**A program** that runs once for each sentence, which is simpler but loads its model every time:
+
+```json
+{
+  "name": "Piper",
+  "program": "piper.exe",
+  "args": ["--model", "{folder}/en_GB-alba-medium.onnx", "--output_file", "{out}"]
+}
+```
+
+| In `args`  |                                                                                          |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| `{text}`   | What to say. Without it, the program gets the text on its standard input                 |
+| `{out}`    | Where to write the WAV file. Without it, DeskPincer reads it from the standard output    |
+| `{voice}`  | The `id` of the chosen voice                                                             |
+| `{folder}` | The module's own folder                                                                  |
+| `{port}`   | For a server: the port to listen on                                                      |
+
+The program is looked for in the module's folder and then in `PATH`. `about`, `model` and `voices` are optional. If the file has a mistake, the control panel says which.
+
+A module's program can do anything you can, so DeskPincer shows what it would run and asks before it uses one for the first time, and again when its `voice.json` changes. It also asks before it sends replies to another computer. To try a module from the source code: `VOICE_MODULE=folder cargo test -- --ignored a_module_speaks --nocapture`.
+
 ## Safety
 
 These rules are in the app (`src/guard.rs`), not only in the AI's instructions:
@@ -181,6 +239,7 @@ DeskPincer itself runs on your computer, but the AI usually does not. To decide 
 | Screenshots of the display with the front window. That is the whole display, including other windows and notifications on it | **Sent to the provider**                                                                                                                                                                   |
 | Text from the front window: its app, title, buttons, fields and what is in them                                              | **Sent to the provider**                                                                                                                                                                   |
 | The sound of your voice                                                                                                      | Stays local. Kept in memory while it is turned into text, never saved                                                                                                                      |
+| Replies that are read out                                                                                                    | Kokoro: local. Your own voice: wherever you put it. DeskPincer asks before it uses one on another computer                                                                                 |
 | Clicks, key presses and the safety checks                                                                                    | Local                                                                                                                                                                                      |
 | Conversation                                                                                                                 | DeskPincer keeps it in memory only and forgets it when you quit. What was already sent is with the provider. Gemini CLI, Copilot CLI and OpenCode also keep their own history on your disk |
 | Settings and voice models                                                                                                    | Local, in the [settings folder](#settings)                                                                                                                                                 |
@@ -195,7 +254,7 @@ DeskPincer itself runs on your computer, but the AI usually does not. To decide 
 
 **Keeping it out of training.** Each provider has its own rules, so check its privacy settings. For Claude: on a Free, Pro, Max or Ultra plan, your Claude account decides whether Anthropic may train new models on your data, including what DeskPincer sends. Turn it off at [claude.ai/settings/data-privacy-controls](https://claude.ai/settings/data-privacy-controls). Anthropic then keeps the data for 30 days instead of 5 years. It is still sent, because Claude has to see the screen to work. Team, Enterprise and API accounts are not used for training unless the organization opted in. This was the policy in December 2026; [Claude Code's data usage page](https://code.claude.com/docs/en/data-usage) has the current one.
 
-**Other connections.** Choosing a voice model downloads it once from Hugging Face. On Windows, the speech engine comes from the whisper.cpp page on GitHub the same way. Nothing of yours is sent along. Apps and websites that DeskPincer opens for you use the internet as they always do.
+**Other connections.** Choosing a voice model downloads it once from Hugging Face. On Windows, the speech engine comes from the whisper.cpp page on GitHub the same way, and so does Kokoro from the page of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Nothing of yours is sent along. Apps and websites that DeskPincer opens for you use the internet as they always do.
 
 ## Usage and tokens
 
@@ -293,6 +352,10 @@ The [control panel](#control-panel) changes nearly all of these for you, right a
 | `voice_hotkey`   | `"ctrl+alt+KeyV"`  | Turns the microphone on or off                                                                                                                |
 | `whisper_path`   |                    | Another `whisper-server` to use for voice                                                                                                     |
 | `voice_language` | `"auto"`           | A code such as `"en"`, if it guesses your language wrong. Also a little faster                                                                |
+| `speaker`        |                    | The voice that reads replies out: `"kokoro"` or the name of a folder in `voices`. Choose it in the control panel, which also downloads it     |
+| `speaker_voices` |                    | For voices that offer several, which one, such as `{"kokoro": "7"}`                                                                           |
+| `trusted_speakers` |                  | The modules you agreed to. DeskPincer writes this                                                                                             |
+| `headphones`     | `false`            | `true` keeps the microphone on while DeskPincer talks                                                                                         |
 
 If the file has a mistake in it, DeskPincer says so, uses the defaults and keeps a copy in `settings.broken.json`.
 
@@ -377,6 +440,7 @@ Contributions are welcome. The `master` branch is protected, so changes go in th
 | `usage.rs`                   | The usage that providers report, and how the panel words it                                                                                                                                                                                                                                                                                                                                 |
 | `markdown.rs`                | Reads the Markdown in replies, and lays it out on Windows                                                                                                                                                                                                                                                                                                                                   |
 | `voice.rs`                   | Turns speech into text                                                                                                                                                                                                                                                                                                                                                                      |
+| `speech.rs`                  | Reads replies out, with voices that users can add                                                                                                                                                                                                                                                                                                                                                                      |
 | `console.rs`, `console.html` | The control panel, and the page it shows                                                                                                                                                                                                                                                                                                                                                    |
 | `talk.rs`                    | What the panel does with the microphone                                                                                                                                                                                                                                                                                                                                                     |
 | `history.rs`                 | The conversation so far                                                                                                                                                                                                                                                                                                                                                                     |
@@ -387,7 +451,7 @@ Contributions are welcome. The `master` branch is protected, so changes go in th
 | `shortcuts.rs`               | The keyboard shortcuts that work everywhere                                                                                                                                                                                                                                                                                                                                                 |
 | `takeover.rs`                | Decides when your mouse or keyboard takes over                                                                                                                                                                                                                                                                                                                                              |
 | `update.rs`                  | Installs new releases                                                                                                                                                                                                                                                                                                                                                                       |
-| `macos/`, `windows/`         | The same modules for each system: `apps.rs` (front app, opening things), `ax.rs` (reading windows), `capture.rs` (screenshots), `input.rs` and `hooks.rs` (mouse and keyboard), `mic.rs` (microphone), `process.rs` (finding and starting providers and the speech engine), `keys.rs` (stored API keys), `console.rs` (the control panel's window), `ui.rs` (small panel, overlay and icon) |
+| `macos/`, `windows/`         | The same modules for each system: `apps.rs` (front app, opening things), `ax.rs` (reading windows), `capture.rs` (screenshots), `input.rs` and `hooks.rs` (mouse and keyboard), `mic.rs` (microphone), `speaker.rs` (sound), `process.rs` (finding and starting providers and the speech engine), `keys.rs` (stored API keys), `console.rs` (the control panel's window), `ui.rs` (small panel, overlay and icon) |
 
 `cargo test` runs the tests. `cargo run -- tool look '{}'` tries a tool from a terminal. This works in debug builds only, and saves its screenshot in the temporary folder.
 

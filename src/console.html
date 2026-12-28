@@ -27,6 +27,7 @@ body { background: var(--frame); color: var(--text); font: 14px/1.5 -apple-syste
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: default; }
 [hidden] { display: none !important; }
+.box + .box { margin-top: 12px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
@@ -201,11 +202,17 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
 
   <section id="voice" hidden><div class="in">
     <h1>Voice</h1><p>Speak instead of typing. Your voice is turned into text on this computer and the sound is never sent.</p>
-    <h2>Speech model</h2><div class="box" id="voices"></div>
+    <h2>Listening model</h2><div class="box" id="voices"></div>
     <h2>Listening</h2>
     <div class="box">
       <div class="row"><div class="what"><b>Microphone</b></div><select id="input" aria-label="Microphone"></select></div>
       <div class="row"><div class="what"><b>Language</b><small>Set it if yours is often guessed wrong</small></div><select id="language" aria-label="Language"></select></div>
+    </div>
+    <h2>Talking back</h2><div class="box" id="speakers"></div>
+    <div class="box">
+      <div class="row" id="speakerVoiceRow"><div class="what"><b>Voice</b></div><select id="speakerVoice" aria-label="Voice"></select></div>
+      <div class="row"><div class="what"><b>I use headphones</b><small>Then you can interrupt by speaking. Without them, the microphone waits until I am done, or I would hear myself.</small></div><button class="switch" role="switch" id="headphones" aria-label="I use headphones"></button></div>
+      <div class="row"><div class="what"><b>Add your own voice</b><small>Put it in this folder. The README on GitHub says how.</small></div><button class="btn" id="speakerFolder">Open folder</button></div>
     </div>
   </div></section>
 
@@ -428,8 +435,25 @@ function models(s) {
 const LANGUAGES = [['auto', 'Work it out'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['nl', 'Dutch'], ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['hi', 'Hindi'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['es', 'Spanish'], ['tr', 'Turkish'], ['uk', 'Ukrainian']];
 $('input').addEventListener('change', e => send('input', e.target.value));
 $('language').addEventListener('change', e => send('language', e.target.value));
+$('speakerVoice').addEventListener('change', e => send('speakerVoice', e.target.value));
+$('headphones').addEventListener('click', () => send('headphones'));
+$('speakerFolder').addEventListener('click', () => send('speakerFolder'));
+function talking(v) {
+  $('headphones').setAttribute('aria-checked', v.headphones);
+  if (!changed('speakers', [v.speakers, v.speaker, v.speakerVoice, v.progress, v.speakerProgress])) return;
+  const row = (id, name, about, action) => el('div', { class: 'row' + (id === (v.speaker || '') ? ' using' : '') }, el('div', { class: 'what' }, el('b', {}, name), el('small', {}, about)), action);
+  const use = (id, title, busy) => id === (v.speaker || '') ? el('span', { class: 'tag' }, 'In use') : el('button', { class: 'btn', disabled: busy, onclick: () => send('speaker', id) }, title);
+  const busy = v.progress != null || v.speakerProgress != null;
+  $('speakers').replaceChildren(row('', 'Off', 'Replies are only shown', use('', 'Use', false)),
+    ...v.speakers.map(m => row(m.id, m.name, m.problem || m.about, m.problem ? '' : use(m.id, m.installed ? 'Use' : 'Download', !m.installed && busy))));
+  if (v.speakerProgress != null) { const bar = el('div', { class: 'bar' }, el('i')); bar.firstChild.style.width = v.speakerProgress + '%'; $('speakers').append(el('div', { class: 'row' }, el('div', { class: 'what' }, el('small', {}, 'Downloading… ' + v.speakerProgress + '%'), bar))); }
+  const voices = v.speakers.find(m => m.id === v.speaker)?.voices || [];
+  $('speakerVoiceRow').hidden = voices.length < 2;
+  $('speakerVoice').replaceChildren(...voices.map(([id, name]) => el('option', { value: id, selected: id === v.speakerVoice }, name)));
+}
 function voice(s) {
   const v = s.voice;
+  talking(v);
   if (changed('voices', [v.models, v.model, v.progress])) {
     $('voices').replaceChildren(...v.models.map(m => el('div', { class: 'row' + (m.id === v.model ? ' using' : '') }, el('div', { class: 'what' }, el('b', {}, m.title.split(' (')[0]), el('small', {}, (m.title.split(' (')[1] || '').replace(')', '').replace(' – ', ', '))),
       m.id === v.model ? el('span', { class: 'tag' }, 'In use') : el('button', { class: 'btn', disabled: v.progress != null, onclick: () => send('voice', m.id) }, m.installed ? 'Use' : 'Download'))));

@@ -104,6 +104,15 @@ pub fn install_whisper(_: impl Fn(u64)) -> Result<()> {
     Ok(())
 }
 
+/// Kokoro is not built in here, see `speech.rs`.
+pub fn kokoro_installed() -> bool {
+    false
+}
+
+pub fn install_kokoro(_: impl Fn(u64)) -> Result<()> {
+    Ok(())
+}
+
 /// A program that runs for as long as this value lives.
 pub struct Helper(Child);
 
