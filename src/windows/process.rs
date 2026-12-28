@@ -50,6 +50,8 @@ pub fn find_programs(names: &[&str]) -> Vec<Option<PathBuf>> {
         .filter(|p| p.is_absolute())
         .chain(home("USERPROFILE", ".local\\bin"))
         .chain(home("APPDATA", "npm"))
+        // Antigravity's own installer.
+        .chain(home("LOCALAPPDATA", "agy\\bin"))
         .collect();
     names.iter().map(|name| folders.iter().find_map(|f| in_folder(f, name))).collect()
 }

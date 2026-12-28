@@ -54,7 +54,7 @@ Click the DeskPincer icon to open the [control panel](#control-panel), go to **M
 
 | You have                                                 | Do this                                                                                       |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| A Claude, ChatGPT, Copilot or other plan                 | Install its [app](#apps-you-are-signed-in-to) and sign in once. DeskPincer finds it by itself |
+| A Claude, ChatGPT, Gemini, Copilot or other plan         | Install its [app](#apps-you-are-signed-in-to) and sign in once. DeskPincer finds it by itself |
 | An API key from Anthropic, OpenAI, Google or OpenRouter  | Click **Set up** next to the service and [paste the key](#your-own-api-key)                   |
 | Neither, or you want everything to stay on your computer | Install [Ollama](#ollama), get a model and choose it                                          |
 
@@ -108,17 +108,20 @@ DeskPincer sends a key only over an encrypted connection, or to your own compute
 
 Install one and sign in, and DeskPincer finds it. Until you choose a provider, it uses the first one in this list that it finds:
 
-| Provider                                                      | Sign in with          | Uses                                                 |
-| ------------------------------------------------------------- | --------------------- | ---------------------------------------------------- |
-| [Claude Code](https://claude.com/claude-code)                 | `claude`              | Your Claude plan                                     |
-| [Codex](https://developers.openai.com/codex)                  | `codex login`         | Your ChatGPT plan                                    |
-| [Gemini CLI](https://geminicli.com)                           | `gemini`              | Your Google account or API key                       |
-| [GitHub Copilot CLI](https://github.com/features/copilot/cli) | `copilot login`       | Your Copilot plan                                    |
-| [OpenCode](https://opencode.ai)                               | `opencode auth login` | Whatever you connected to it, including local models |
+| Provider                                                       | Sign in with          | Uses                                                  |
+| -------------------------------------------------------------- | --------------------- | ----------------------------------------------------- |
+| [Claude Code](https://claude.com/claude-code)                  | `claude`              | Your Claude plan                                      |
+| [Codex](https://developers.openai.com/codex)                   | `codex login`         | Your ChatGPT plan                                     |
+| [Antigravity CLI](https://antigravity.google/docs/cli/install) | `agy`                 | Your Google account, with or without a Google AI plan |
+| [Gemini CLI](https://geminicli.com)                            | `gemini`              | Your Gemini API key. See below about Google accounts  |
+| [GitHub Copilot CLI](https://github.com/features/copilot/cli)  | `copilot login`       | Your Copilot plan                                     |
+| [OpenCode](https://opencode.ai)                                | `opencode auth login` | Whatever you connected to it, including local models  |
 
-DeskPincer starts each of these with its own tools, plugins and MCP servers switched off, so it has only DeskPincer's three. If one reaches for another tool anyway, for example because a new version changed its options, DeskPincer stops it and tells you.
+**For a Gemini plan, use Antigravity CLI.** Google [ended the sign-in with personal accounts](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals) in Gemini CLI in June 2026. A [Gemini API key](#your-own-api-key) is billed separately from the plan. Which models you can choose, also those from other makers, depends on your plan.
 
-If you correct the AI while it works, Claude Code, Codex, Ollama and the services with an API key take that in as they go. The others have to stop and start again with your message, which takes a moment longer.
+DeskPincer starts each of these with its own tools, plugins and MCP servers switched off, so it has only DeskPincer's three. If one reaches for another tool anyway, for example because a new version changed its options, DeskPincer stops it and tells you. Antigravity CLI has to show that it is limited to these before DeskPincer sends it anything.
+
+If you correct the AI while it works, Claude Code, Codex, Antigravity CLI, Ollama and the services with an API key take that in as they go. The others have to stop and start again with your message, which takes a moment longer.
 
 **If it seems slow.** The panel says "Thinking" while it waits for the provider, and "Still thinking" after ten seconds without progress. Most steps take a few seconds, but writing a long text or a busy provider can take half a minute or more. Press Esc to stop. For quicker steps, choose a lighter model or set [`effort`](#settings) to `"low"`.
 
@@ -163,7 +166,7 @@ Your words appear as you speak if the computer is quick enough, and a pause of a
 
 These rules are in the app (`src/guard.rs`), not only in the AI's instructions:
 
-- **It asks first** before it clicks things named Send, Delete, Buy, Pay and similar, before Return or several lines of text in a chat app or terminal, and before anything the AI itself marks as hard to undo. No answer counts as no. On Windows it also asks before every click in Settings, and before Enter in File Explorer, search or the Run box, because those can start programs.
+- **It asks first** before it clicks things named Send, Delete, Buy, Pay and similar, before Return or several lines of text in a chat app or terminal, and before anything the AI itself marks as hard to undo. No answer within three minutes counts as no, or two and a half with Antigravity CLI, which does not wait longer. On Windows it also asks before every click in Settings, and before Enter in File Explorer, search or the Run box, because those can start programs.
 - **It stays out of** password fields, password managers, system permission prompts, and privacy and security settings.
 - **The AI gets three tools**: `look`, `act` and `point`. It has no shell and cannot change files directly. Codex can still read the instructions of skills you installed for it.
 
@@ -173,23 +176,25 @@ These rules are a safety net, not a guarantee. They go by the names on screen, s
 
 ## What stays on your computer and what is sent
 
-DeskPincer itself runs on your computer, but the AI usually does not. To decide what to do, it has to see your screen, so **screenshots and window text go to your [provider](#providers) while it works**: to Anthropic with Claude Code, OpenAI with Codex, Google with Gemini CLI, GitHub and the maker of the chosen model with Copilot. With OpenCode it depends on the model you choose. With an API key they go to the service the key is for, and OpenRouter passes them on to the maker or host of the model. **With Ollama on your computer they stay there**, unless you choose one of its cloud models, whose names end in `cloud`.
+DeskPincer itself runs on your computer, but the AI usually does not. To decide what to do, it has to see your screen, so **screenshots and window text go to your [provider](#providers) while it works**: to Anthropic with Claude Code, OpenAI with Codex, Google with Antigravity CLI or Gemini CLI, GitHub and the maker of the chosen model with Copilot. If you choose a model from another maker in Antigravity CLI, that maker may get them too. With OpenCode it depends on the model you choose. With an API key they go to the service the key is for, and OpenRouter passes them on to the maker or host of the model. **With Ollama on your computer they stay there**, unless you choose one of its cloud models, whose names end in `cloud`.
 
-|                                                                                                                              | Where it goes                                                                                                                                                                              |
-| ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| What you type, or say once it is turned into text                                                                            | **Sent to the provider**                                                                                                                                                                   |
-| Screenshots of the display with the front window. That is the whole display, including other windows and notifications on it | **Sent to the provider**                                                                                                                                                                   |
-| Text from the front window: its app, title, buttons, fields and what is in them                                              | **Sent to the provider**                                                                                                                                                                   |
-| The sound of your voice                                                                                                      | Stays local. Kept in memory while it is turned into text, never saved                                                                                                                      |
-| Clicks, key presses and the safety checks                                                                                    | Local                                                                                                                                                                                      |
-| Conversation                                                                                                                 | DeskPincer keeps it in memory only and forgets it when you quit. What was already sent is with the provider. Gemini CLI, Copilot CLI and OpenCode also keep their own history on your disk |
-| Settings and voice models                                                                                                    | Local, in the [settings folder](#settings)                                                                                                                                                 |
-| Your login to a provider's app                                                                                               | Handled by that app. DeskPincer never sees it                                                                                                                                              |
-| Your API keys                                                                                                                | In the macOS Keychain or the Windows Credential Manager. Sent only to the service they are for, never written to the settings file                                                         |
+|                                                                                                                              | Where it goes                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What you type, or say once it is turned into text                                                                            | **Sent to the provider**                                                                                                                                                                                                                                                                             |
+| Screenshots of the display with the front window. That is the whole display, including other windows and notifications on it | **Sent to the provider**                                                                                                                                                                                                                                                                             |
+| Text from the front window: its app, title, buttons, fields and what is in them                                              | **Sent to the provider**                                                                                                                                                                                                                                                                             |
+| The sound of your voice                                                                                                      | Stays local. Kept in memory while it is turned into text, never saved                                                                                                                                                                                                                                |
+| Clicks, key presses and the safety checks                                                                                    | Local                                                                                                                                                                                                                                                                                                |
+| Conversation                                                                                                                 | DeskPincer keeps it in memory only and forgets it when you quit. What was already sent is with the provider. Antigravity CLI, Gemini CLI, Copilot CLI and OpenCode also keep their own history on your disk. For Antigravity CLI that [includes the screenshots](#antigravity-cli-keeps-screenshots) |
+| Settings and voice models                                                                                                    | Local, in the [settings folder](#settings)                                                                                                                                                                                                                                                           |
+| Your login to a provider's app                                                                                               | Handled by that app. DeskPincer never sees it                                                                                                                                                                                                                                                        |
+| Your API keys                                                                                                                | In the macOS Keychain or the Windows Credential Manager. Sent only to the service they are for, never written to the settings file                                                                                                                                                                   |
 
 **When it is sent.** Only while it works on something you asked for: each time it looks at the screen, and after each set of actions. After actions it sends what changed in the window's text, and a screenshot only if that text says too little or the AI asks for one. DeskPincer takes no screenshots while it is idle. With the microphone on, though, anything it hears counts as a request and starts work.
 
 **What is left out.** DeskPincer's own windows are not in the screenshots, and the content of password fields is not in the window text. Anything else you can see, the AI can see, so close what you do not want to share.
+
+<a id="antigravity-cli-keeps-screenshots"></a>**Antigravity CLI keeps screenshots.** It saves each conversation in `.gemini/antigravity-cli` in your home folder, with the screenshots it was sent, and DeskPincer does not delete them. In version 1.6.4, `agy conversations clean` removes the conversation but leaves its transcript and screenshots in the `brain` folder there. To get rid of those, delete the conversation's folder in `brain` yourself. The same place holds the conversations you had with Antigravity CLI directly.
 
 **Who it is sent to.** Requests go to the provider you chose, under your own account, so its terms and your account's privacy settings apply. DeskPincer never switches to another provider by itself once you have chosen one. DeskPincer has no server, account or analytics of its own.
 
@@ -210,16 +215,17 @@ The line at the bottom of the panel shows how much you have used. Click it for t
 
 DeskPincer shows only what the provider reports, and says so when something is missing:
 
-| Provider                          | Plan limits | Context                           | Tokens |
-| --------------------------------- | ----------- | --------------------------------- | ------ |
-| Claude Code                       | Yes         | Yes                               | Yes    |
-| Codex                             | Yes         | Yes                               | Yes    |
-| Ollama and API keys               | No          | Yes, if the model's size is known | Yes    |
-| Gemini CLI, Copilot CLI, OpenCode | No          | If the installed version sends it | No     |
+| Provider                          | Plan limits         | Context                           | Tokens |
+| --------------------------------- | ------------------- | --------------------------------- | ------ |
+| Claude Code                       | Yes                 | Yes                               | Yes    |
+| Codex                             | Yes                 | Yes                               | Yes    |
+| Antigravity CLI                   | No. Run `agy usage` | Yes                               | Yes    |
+| Ollama and API keys               | No                  | Yes, if the model's size is known | Yes    |
+| Gemini CLI, Copilot CLI, OpenCode | No                  | If the installed version sends it | No     |
 
 **Low Token Usage** in the icon's menu or the control panel, or [`low_tokens`](#settings), uses fewer still: low effort, smaller and rarer screenshots, shorter lists and shorter replies. It can miss detail in complex work. Switching it starts a new conversation.
 
-In both modes, the provider sums up a long conversation earlier than it would by itself: at about 160,000 tokens, or 60,000 with low usage. This applies to Claude Code, Codex and Claude models with an API key. With Ollama and other API keys, DeskPincer leaves out the oldest parts instead, sooner if the model holds less.
+In both modes, the provider sums up a long conversation earlier than it would by itself: at about 160,000 tokens, or 60,000 with low usage. This applies to Claude Code, Codex, Antigravity CLI and Claude models with an API key. With Ollama and other API keys, DeskPincer leaves out the oldest parts instead, sooner if the model holds less.
 
 ### Measuring token use
 
@@ -273,26 +279,26 @@ DESKPINCER_TEST_BRIDGE=$PWD/target/debug/deskpincer DESKPINCER_BENCH_ROUNDS=3 ca
 
 The [control panel](#control-panel) changes nearly all of these for you, right away. You can also edit the file yourself: every setting is optional, and you have to quit and reopen DeskPincer to apply what you wrote.
 
-| Setting          | Default            |                                                                                                                                               |
-| ---------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`       |                    | `"claude"`, `"codex"`, `"gemini"`, `"copilot"`, `"opencode"`, `"ollama"`, `"anthropic"`, `"openai"`, `"google"`, `"openrouter"` or `"custom"` |
-| `model`          | `"sonnet"`         | For Claude Code: `"sonnet"`, `"opus"` or `"haiku"`                                                                                            |
-| `models`         |                    | For the others, such as `{"codex": "gpt-6-astra", "ollama": "qwen3-vl:8b"}`                                                                   |
-| `effort`         | `"medium"`         | `"low"` is quicker, `"high"` makes fewer mistakes. Claude Code, Codex, and Anthropic and OpenAI with an API key                               |
-| `low_tokens`     | `false`            | `true` uses [fewer tokens](#usage-and-tokens)                                                                                                 |
-| `hotkey`         | `"ctrl+alt+Space"` | Opens or hides the panel                                                                                                                      |
-| `takeover`       | `false`            | `true` stops the work whenever you move the mouse, click or type                                                                              |
-| `auto_update`    | `true`             | `false` stops DeskPincer from [updating itself](#updates)                                                                                     |
-| `claude_path`    |                    | Where Claude Code is, if DeskPincer cannot find it                                                                                            |
-| `provider_paths` |                    | The same for the others, such as `{"codex": "/path/to/codex"}`                                                                                |
-| `addresses`      |                    | Where Ollama or a custom server is, such as `{"custom": "http://localhost:1234/v1"}`                                                          |
-| `keys`           |                    | Which providers have a saved API key. DeskPincer writes this. The keys themselves are not in the file                                         |
-| `ollama_context` | `32768`            | How many tokens Ollama keeps in mind                                                                                                          |
-| `voice_model`    |                    | `"turbo"`, `"large"` or `"small"`. Choose it in the menu, which also downloads it                                                             |
-| `voice_input`    |                    | The ID of the microphone to use. Choose it in the menu                                                                                        |
-| `voice_hotkey`   | `"ctrl+alt+KeyV"`  | Turns the microphone on or off                                                                                                                |
-| `whisper_path`   |                    | Another `whisper-server` to use for voice                                                                                                     |
-| `voice_language` | `"auto"`           | A code such as `"en"`, if it guesses your language wrong. Also a little faster                                                                |
+| Setting          | Default            |                                                                                                                                                                |
+| ---------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`       |                    | `"claude"`, `"codex"`, `"antigravity"`, `"gemini"`, `"copilot"`, `"opencode"`, `"ollama"`, `"anthropic"`, `"openai"`, `"google"`, `"openrouter"` or `"custom"` |
+| `model`          | `"sonnet"`         | For Claude Code: `"sonnet"`, `"opus"` or `"haiku"`                                                                                                             |
+| `models`         |                    | For the others, such as `{"codex": "gpt-6-astra", "ollama": "qwen3-vl:8b"}`                                                                                    |
+| `effort`         | `"medium"`         | `"low"` is quicker, `"high"` makes fewer mistakes. Claude Code, Codex, Antigravity CLI, and Anthropic and OpenAI with an API key                               |
+| `low_tokens`     | `false`            | `true` uses [fewer tokens](#usage-and-tokens)                                                                                                                  |
+| `hotkey`         | `"ctrl+alt+Space"` | Opens or hides the panel                                                                                                                                       |
+| `takeover`       | `false`            | `true` stops the work whenever you move the mouse, click or type                                                                                               |
+| `auto_update`    | `true`             | `false` stops DeskPincer from [updating itself](#updates)                                                                                                      |
+| `claude_path`    |                    | Where Claude Code is, if DeskPincer cannot find it                                                                                                             |
+| `provider_paths` |                    | The same for the others, such as `{"codex": "/path/to/codex"}`                                                                                                 |
+| `addresses`      |                    | Where Ollama or a custom server is, such as `{"custom": "http://localhost:1234/v1"}`                                                                           |
+| `keys`           |                    | Which providers have a saved API key. DeskPincer writes this. The keys themselves are not in the file                                                          |
+| `ollama_context` | `32768`            | How many tokens Ollama keeps in mind                                                                                                                           |
+| `voice_model`    |                    | `"turbo"`, `"large"` or `"small"`. Choose it in the menu, which also downloads it                                                                              |
+| `voice_input`    |                    | The ID of the microphone to use. Choose it in the menu                                                                                                         |
+| `voice_hotkey`   | `"ctrl+alt+KeyV"`  | Turns the microphone on or off                                                                                                                                 |
+| `whisper_path`   |                    | Another `whisper-server` to use for voice                                                                                                                      |
+| `voice_language` | `"auto"`           | A code such as `"en"`, if it guesses your language wrong. Also a little faster                                                                                 |
 
 If the file has a mistake in it, DeskPincer says so, uses the defaults and keeps a copy in `settings.broken.json`.
 
@@ -395,7 +401,7 @@ Desktop actions batch text in short Unicode-safe chunks on both systems, with a 
 
 `wait_for` stops reading the accessibility tree as soon as its text appears. Windows defers child queries until a node is visible, and macOS reuses its accessibility attribute names. Each observation shares one tree-reading time budget across the window and its popups. Actions also reuse the click target already checked by the safety rules, and avoid adding another fixed pause after an explicit readiness wait. `cargo test typing::` and `cargo test tree::` check batching, cancellation, early exits, visibility and password redaction without typing into your apps.
 
-After changing how a provider is started, also run the ignored tests in `agent.rs` against the real program, and check which tools it offers its model. Some providers ignore an option they do not understand, and then have all their own tools.
+After changing how a provider is started, also run the ignored tests in `agent.rs` against the real program, and check which tools it offers its model. Some providers ignore an option they do not understand, and then have all their own tools. For one that shortens the wait for a tool or needs pictures sent separately, as Antigravity CLI does, run the ignored test in `desktop.rs` too.
 
 ### Releasing
 

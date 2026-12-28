@@ -20,6 +20,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(180);
+/// What a step and the look after it may still take once the user said yes.
+const RESERVE: Duration = Duration::from_secs(30);
+/// Less than this is not enough to read a question and answer it.
+const FAIR: Duration = Duration::from_secs(30);
+
+/// How long to wait for the user's answer, if there is time to ask at all. A yes after the provider gave up
+/// would do something that the model believes has failed, and might do again.
+fn patience(left: Option<Duration>) -> Option<Duration> {
+    left.map_or(Some(PATIENCE), |l| (l >= FAIR).then_some(l.min(PATIENCE)))
+}
 
 #[derive(Default)]
 struct Seen {
@@ -35,6 +45,8 @@ pub struct Desktop {
     pub ctl: Arc<Control>,
     /// Held for a whole tool call, so two calls never fight over the mouse.
     seen: Mutex<Seen>,
+    /// When the result of this call has to be ready, if the provider does not wait forever.
+    ends: Mutex<Option<Instant>>,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, Default)]
@@ -237,7 +249,7 @@ fn mouse_target(p: Point) -> Result<Target> {
 
 impl Desktop {
     pub fn new(ctl: Arc<Control>) -> Self {
-        Desktop { ctl, seen: Mutex::new(Seen::default()) }
+        Desktop { ctl, seen: Mutex::new(Seen::default()), ends: Mutex::new(None) }
     }
 
     fn look(&self, seen: &mut Seen, args: LookArgs) -> Result<Vec<Value>> {
@@ -321,6 +333,15 @@ impl Desktop {
         Ok(shot.to_screen(x, y))
     }
 
+    fn start_clock(&self, begun: Instant) {
+        let limit = self.ctl.call_limit.load(SeqCst);
+        *self.ends.lock().unwrap() = (limit > 0).then(|| begun + Duration::from_secs(limit).saturating_sub(RESERVE));
+    }
+
+    fn time_left(&self) -> Option<Duration> {
+        self.ends.lock().unwrap().map(|e| e.saturating_duration_since(Instant::now()))
+    }
+
     /// Applies the safety rules, asking the user when they say so.
     fn clear(&self, run: u64, verdict: Verdict, risk: &Option<String>) -> Result<bool> {
         let question = match (verdict, risk) {
@@ -331,7 +352,10 @@ impl Desktop {
             (Verdict::Go, Some(r)) => tree::clip(r, 140),
             (Verdict::Go, None) => return Ok(false),
         };
-        let yes = self.ctl.confirm(&question, PATIENCE);
+        let Some(patience) = patience(self.time_left()) else {
+            bail!("There is too little time left in this call to ask the user about this step. Send it again as the first step of a new call.");
+        };
+        let yes = self.ctl.confirm(&question, patience);
         if !self.ctl.live(run) {
             bail!("The user stopped this.");
         }
@@ -398,6 +422,10 @@ impl Desktop {
         for (i, step) in args.actions.iter().enumerate() {
             if !self.ctl.live(run) {
                 bail!("The user stopped this. {i} of {total} steps were done.");
+            }
+            if self.time_left().is_some_and(|l| l.is_zero()) {
+                failure = Some(format!("This took too long for one call. {i} of {total} steps were done; the rest were not. Send them in a new call."));
+                break;
             }
             self.ctl.acted.store(true, SeqCst);
             let result = if self.ctl.go_on(run) { self.step(run, seen, step) } else { Err(anyhow!("Stopped.")) };
@@ -631,7 +659,9 @@ impl Tools for Desktop {
     }
 
     fn call(&self, name: &str, args: Value) -> Value {
+        let begun = Instant::now();
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        self.start_clock(begun);
         // The provider may still ask for things until it hears about the stop.
         if self.ctl.halted() {
             return json!({"content": [text("The user stopped this.")], "isError": true});
@@ -721,6 +751,120 @@ mod tests {
         assert!(desk.clear(0, Verdict::Go, &Some("Buys it".into())).is_ok());
         assert!(!seen.load(SeqCst));
         assert!(desk.clear(0, Verdict::Refuse("Password".into()), &None).is_err());
+    }
+
+    #[test]
+    fn a_question_ends_before_the_provider_stops_waiting() {
+        let s = Duration::from_secs;
+        assert_eq!(patience(None), Some(PATIENCE));
+        assert_eq!(patience(Some(s(150))), Some(s(150)));
+        assert_eq!(patience(Some(s(29))), None);
+
+        // With too little time it neither asks nor acts.
+        let asked = Arc::new(AtomicBool::new(false));
+        let seen = asked.clone();
+        let desk = Desktop::new(Arc::new(Control::new(move |e| seen.store(matches!(e, Event::Confirm(_)), SeqCst))));
+        *desk.ends.lock().unwrap() = Some(Instant::now() + s(5));
+        let why = desk.clear(0, Verdict::Ask("Send".into()), &None).unwrap_err().to_string();
+        assert!(why.contains("new call") && !asked.load(SeqCst));
+        assert!(desk.clear(0, Verdict::Go, &None).is_ok());
+    }
+
+    /// Asks like the real thing, but only notes what it would have done, so nothing is touched or seen.
+    struct Asking {
+        desk: Desktop,
+        done: AtomicBool,
+    }
+
+    impl Tools for Asking {
+        fn list(&self) -> Value {
+            self.desk.list()
+        }
+
+        fn call(&self, name: &str, _: Value) -> Value {
+            if name != "act" {
+                // Noise makes it as large as a real screenshot, which some providers treat differently.
+                let mut n = 1u32;
+                let picture = image::RgbImage::from_fn(1200, 750, |x, y| {
+                    n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let grain = (n >> 28) as u8;
+                    if (400..800).contains(&x) && (175..575).contains(&y) { image::Rgb([240, 130, grain]) } else { image::Rgb([225 + grain; 3]) }
+                });
+                let mut jpeg = vec![];
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80).encode_image(&picture).unwrap();
+                let picture = json!({"type": "image", "mimeType": "image/jpeg", "data": base64::engine::general_purpose::STANDARD.encode(&jpeg)});
+                return json!({"content": [text("App in front: Mail. [4] button \"Send\". The message is ready to send."), picture]});
+            }
+            self.desk.start_clock(Instant::now());
+            match self.desk.clear(self.desk.ctl.run_id(), Verdict::Ask("Click “Send” in Mail?".into()), &None) {
+                Ok(_) => {
+                    self.done.store(true, SeqCst);
+                    json!({"content": [text("Done: 1 of 1 steps. The message was sent.")]})
+                }
+                Err(e) => json!({"content": [text(e.to_string())], "isError": true}),
+            }
+        }
+    }
+
+    /// DESKPINCER_TEST_PROVIDER is the provider's ID, DESKPINCER_TEST_BRIDGE the app itself, and
+    /// DESKPINCER_TEST_ANSWER what the user says: yes, no, or anything else for silence, which takes minutes.
+    #[test]
+    #[ignore = "needs a provider that is installed and signed in"]
+    fn a_real_provider_sees_a_picture_and_waits_for_the_users_answer() {
+        use crate::{agent::{Agent, Relay}, provider::Provider, settings::Settings};
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let provider = Provider::from_id(&var("DESKPINCER_TEST_PROVIDER")).unwrap();
+        let answer = var("DESKPINCER_TEST_ANSWER");
+        let over = Arc::new(AtomicBool::new(false));
+        let said = Arc::new(Mutex::new(String::new()));
+        let heard = said.clone();
+        let ctl = Arc::new_cyclic(|me: &std::sync::Weak<Control>| {
+            let (me, answer, over, said) = (me.clone(), answer.clone(), over.clone(), said.clone());
+            let begun = Instant::now();
+            Control::new(move |e| {
+                let line = match e {
+                    Event::Confirm(q) => {
+                        if let ("yes" | "no", me) = (answer.as_str(), me.clone()) {
+                            let yes = answer == "yes";
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_secs(3));
+                                me.upgrade().unwrap().answer(yes);
+                            });
+                        }
+                        format!("asks: {q}")
+                    }
+                    Event::ConfirmClosed => "question closed".into(),
+                    Event::Reply(t) => {
+                        *said.lock().unwrap() += &t.to_lowercase();
+                        format!("reply: {t}")
+                    }
+                    Event::Problem(t) => panic!("{t}"),
+                    Event::Idle => {
+                        over.store(true, SeqCst);
+                        "idle".into()
+                    }
+                    _ => return,
+                };
+                println!("{:.1} s {line}", begun.elapsed().as_secs_f64());
+            })
+        });
+        let socket = std::env::temp_dir().join(format!("dpa-{}.sock", std::process::id()));
+        let mut settings = Settings { provider: Some(provider.id().into()), effort: "low".into(), ..Default::default() };
+        if let Ok(model) = std::env::var("DESKPINCER_TEST_MODEL") {
+            settings.set_model(provider, &model);
+        }
+        let agent = Agent::new(ctl.clone(), Arc::new(Mutex::new(settings)), socket.clone());
+        let tools = Arc::new(Asking { desk: Desktop::new(ctl), done: AtomicBool::new(false) });
+        crate::mcp::serve(&socket, Arc::new(Relay { tools: tools.clone(), agent: agent.clone() }), agent.pid.clone()).unwrap();
+        agent.send("Take a look with a screenshot, then send the message that is open in Mail by clicking element 4. Then say in one sentence whether it was sent and what colour the square in the middle of the screenshot is.".into());
+        let end = Instant::now() + Duration::from_secs(230);
+        while !over.load(SeqCst) {
+            assert!(Instant::now() < end, "it never finished");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        agent.shut_down();
+        assert_eq!(tools.done.load(SeqCst), answer == "yes");
+        assert!(heard.lock().unwrap().contains("orange"), "it did not see the picture");
     }
 
     #[test]

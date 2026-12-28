@@ -59,6 +59,8 @@ pub struct Control {
     pub allow_all: AtomicBool,
     /// See `Settings::low_tokens`.
     pub low_tokens: AtomicBool,
+    /// How many seconds the provider waits for a tool, or 0 if we need not care. See `Provider::call_limit`.
+    pub call_limit: AtomicU64,
     pub panel_has_keyboard: AtomicBool,
     pub panel_frame: Mutex<Option<Rect>>,
     /// The same for the control panel, see `console.rs`.
@@ -85,6 +87,7 @@ impl Control {
             takeover: AtomicBool::new(false),
             allow_all: AtomicBool::new(false),
             low_tokens: AtomicBool::new(false),
+            call_limit: AtomicU64::new(0),
             question: AtomicU64::new(0),
             panel_has_keyboard: AtomicBool::new(false),
             panel_frame: Mutex::new(None),
