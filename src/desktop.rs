@@ -169,7 +169,8 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "act",
-            "description": "Do steps in order, then report what changed. Stops at the first that fails. fill replaces a field's content; type types where the cursor is; \
+            "description": "Do steps in order, then report what changed. Stops at the first that fails. fill replaces a field's content; type types where the cursor is. \
+                Line breaks in text only start new lines: to send or submit, press return as its own step. \
                 menu picks from the menu bar. After a step that loads something, add wait_for with text you expect.",
             "inputSchema": {"type": "object", "required": ["actions"], "properties": {
                 "actions": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["do"], "properties": action}},
@@ -479,7 +480,7 @@ impl Desktop {
                 if text.is_empty() {
                     return input::press(&input::parse_combo("delete")?);
                 }
-                input::type_text(text, || ctl.go_on(run) && !ctl.panel_has_keyboard.load(SeqCst))
+                input::type_text(text, &input::parse_combo(guard::line_break(&t))?, || ctl.go_on(run) && !ctl.panel_has_keyboard.load(SeqCst))
             }
             Action::Type { text } => {
                 self.wait_for_keyboard(run)?;
@@ -488,7 +489,7 @@ impl Desktop {
                     bail!("The cursor moved while waiting for the user. Look again.");
                 }
                 say("Typing".into());
-                input::type_text(text, || ctl.go_on(run) && !ctl.panel_has_keyboard.load(SeqCst))
+                input::type_text(text, &input::parse_combo(guard::line_break(&t))?, || ctl.go_on(run) && !ctl.panel_has_keyboard.load(SeqCst))
             }
             Action::Key { keys, times } => {
                 self.wait_for_keyboard(run)?;

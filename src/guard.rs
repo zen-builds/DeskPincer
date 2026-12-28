@@ -67,6 +67,22 @@ const OFF_LIMITS: &[&str] = &[
     "protonpass.exe", "proton pass.exe", "roboform.exe", "credentialuibroker.exe", "credwiz.exe", "consent.exe", "logonui.exe", "lockapp.exe",
     "sechealthui.exe", "securityhealthsystray.exe",
 ];
+/// Where Return only ever starts a new line, paragraph or row, and Shift-Return does something else:
+/// a soft break in a document, or the cell above in a spreadsheet.
+const DOCUMENTS: &[&str] = &[
+    "com.apple.TextEdit", "com.apple.Notes", "com.apple.mail", "com.apple.iWork.Pages", "com.apple.iWork.Numbers", "com.apple.iWork.Keynote",
+    "com.microsoft.Word", "com.microsoft.Excel", "com.microsoft.Powerpoint", "com.microsoft.Outlook", "com.microsoft.onenote.mac",
+    "org.libreoffice.script",
+    "notepad.exe", "notepad++.exe", "wordpad.exe", "winword.exe", "excel.exe", "powerpnt.exe", "onenote.exe", "outlook.exe", "olk.exe",
+    "hxoutlook.exe", "thunderbird.exe", "soffice.bin",
+];
+/// The same in a browser, by the end of the page's title.
+const WEB_DOCUMENTS: &[&str] = &[" - Google Docs", " - Google Sheets", " - Google Slides"];
+/// Their editors take Return, and Shift-Return can run the code in them. Their chats send on Return.
+const CODE_EDITORS: &[&str] = &[
+    "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf",
+    "code.exe", "code - insiders.exe", "vscodium.exe", "cursor.exe", "windsurf.exe",
+];
 const WINDOWS_MAIL: &[&str] = &["outlook.exe", "olk.exe", "hxoutlook.exe", "thunderbird.exe"];
 /// The Windows shell: its Run box, address bar and search all start programs.
 const WINDOWS_SHELL: &[&str] = &["explorer.exe", "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe", "powertoys.powerlauncher.exe"];
@@ -203,6 +219,25 @@ fn press_return(t: &Target, with_cmd: bool) -> Verdict {
     Verdict::Go
 }
 
+/// The keys that start a new line there. Return alone sends the message in most chats, and not every
+/// chat can be told by its app, so it is used only where it is known to be right.
+pub fn line_break(t: &Target) -> &'static str {
+    let app = t.bundle.as_str();
+    // A command line has no other way, and the Windows shell has only fields of one line. Both ask first.
+    let runs = TERMINALS.contains(&app) || WINDOWS_SHELL.contains(&app) || app == WINDOWS_SETTINGS;
+    let document = DOCUMENTS.contains(&app)
+        || BROWSERS.contains(&app) && WEB_DOCUMENTS.iter().any(|d| t.window.contains(d))
+        // They name the field "main.rs, Editor Group 1" or "The editor is not accessible at this time".
+        || CODE_EDITORS.contains(&app) && t.label.to_lowercase().contains("editor");
+    if runs || document {
+        "return"
+    } else if app == "com.apple.MobileSMS" {
+        "option+return"
+    } else {
+        "shift+return"
+    }
+}
+
 pub fn type_text(t: &Target, text: &str) -> Verdict {
     if let Some(why) = off_limits(t) {
         return Verdict::Refuse(why);
@@ -211,7 +246,11 @@ pub fn type_text(t: &Target, text: &str) -> Verdict {
         return Verdict::Refuse("That is a password field. Ask the user to fill it in.".into());
     }
     if text.contains(['\n', '\r']) {
-        return press_return(t, false);
+        return match press_return(t, false) {
+            // Not every website and chat app keeps to Shift-Return, so this still needs a yes.
+            Verdict::Ask(_) if line_break(t) != "return" => Verdict::Ask(format!("Type several lines in {}, which may send or post them", t.app)),
+            verdict => verdict,
+        };
     }
     Verdict::Go
 }
@@ -278,9 +317,39 @@ mod tests {
         assert!(asks(key(&at("com.google.Chrome", "AXTextArea", ""), &ret)));
         assert_eq!(key(&at("com.google.Chrome", "AXTextField", "Address"), &ret), Verdict::Go);
         assert_eq!(key(&at("com.apple.TextEdit", "AXTextArea", ""), &ret), Verdict::Go);
-        // A line break inside typed text is the same key press.
+        // A line break inside typed text can do the same.
         assert!(asks(type_text(&at("com.apple.Terminal", "AXTextArea", ""), "rm -rf x\n")));
         assert_eq!(type_text(&at("com.apple.TextEdit", "AXTextArea", ""), "a\nb"), Verdict::Go);
+    }
+
+    #[test]
+    fn line_breaks_in_text_do_not_send() {
+        // Chats, known or not, and anything else that is not known to take Return.
+        for app in ["com.tinyspeck.slackmacgap", "slack.exe", "com.google.Chrome", "msedge.exe", "com.anthropic.claudefordesktop", "some.new.chat", ""] {
+            for role in ["AXTextArea", "AXTextField", ""] {
+                assert_eq!(line_break(&at(app, role, "Message")), "shift+return", "{app} {role}");
+            }
+        }
+        assert_eq!(line_break(&at("com.apple.MobileSMS", "AXTextField", "")), "option+return");
+        for app in ["com.apple.TextEdit", "com.microsoft.Excel", "winword.exe", "com.apple.Terminal", "cmd.exe", "explorer.exe"] {
+            assert_eq!(line_break(&at(app, "AXTextArea", "")), "return", "{app}");
+        }
+        let mut page = at("com.google.Chrome", "AXTextArea", "");
+        page.window = "Budget - Google Sheets - Google Chrome".into();
+        assert_eq!(line_break(&page), "return");
+        page.bundle = "some.new.chat".into();
+        assert_eq!(line_break(&page), "shift+return");
+        for (label, keys) in [("main.rs, Editor Group 1", "return"), ("The editor is not accessible at this time.", "return"), ("Chat Input, Press Enter to send", "shift+return"), ("Message input", "shift+return")] {
+            assert_eq!(line_break(&at("com.microsoft.VSCode", "AXTextArea", label)), keys, "{label}");
+        }
+        // Every answer is a key press that both systems know.
+        for keys in ["return", "shift+return", "option+return"] {
+            assert!(parse_combo(keys).unwrap().is_return());
+        }
+        // Known chats still ask, as some websites send on Shift-Return too.
+        assert!(asks(type_text(&at("slack.exe", "AXTextArea", ""), "a\nb")));
+        assert!(asks(type_text(&at("com.google.Chrome", "AXTextArea", ""), "a\nb")));
+        assert_eq!(type_text(&at("slack.exe", "AXTextArea", ""), "a"), Verdict::Go);
     }
 
     #[test]

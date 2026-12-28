@@ -163,7 +163,7 @@ Your words appear as you speak if the computer is quick enough, and a pause of a
 
 These rules are in the app (`src/guard.rs`), not only in the AI's instructions:
 
-- **It asks first** before it clicks things named Send, Delete, Buy, Pay and similar, before Return in a chat app or terminal, and before anything the AI itself marks as hard to undo. No answer counts as no. On Windows it also asks before every click in Settings, and before Enter in File Explorer, search or the Run box, because those can start programs.
+- **It asks first** before it clicks things named Send, Delete, Buy, Pay and similar, before Return or several lines of text in a chat app or terminal, and before anything the AI itself marks as hard to undo. No answer counts as no. On Windows it also asks before every click in Settings, and before Enter in File Explorer, search or the Run box, because those can start programs.
 - **It stays out of** password fields, password managers, system permission prompts, and privacy and security settings.
 - **The AI gets three tools**: `look`, `act` and `point`. It has no shell and cannot change files directly. Codex can still read the instructions of skills you installed for it.
 
@@ -391,7 +391,7 @@ Contributions are welcome. The `master` branch is protected, so changes go in th
 
 `cargo test` runs the tests. `cargo run -- tool look '{}'` tries a tool from a terminal. This works in debug builds only, and saves its screenshot in the temporary folder.
 
-Desktop actions batch text in short Unicode-safe chunks on both systems, with a stop check before each chunk, Return or Tab. For 1,000 plain-text characters, the deliberate typing pauses total about 0.5 seconds (previously 2 seconds on Windows and 0.76 seconds on macOS). These are pause totals, not end-to-end timings: input delivery, the target app and the provider add their own time.
+Desktop actions batch text in short Unicode-safe chunks on both systems, with a stop check before each chunk, line break or Tab. Line breaks go out as Shift-Return, because Return alone sends in most chats, except where Return is known to be right, such as documents, spreadsheets and terminals (`line_break` in `src/guard.rs`). For 1,000 plain-text characters, the deliberate typing pauses total about 0.5 seconds (previously 2 seconds on Windows and 0.76 seconds on macOS). These are pause totals, not end-to-end timings: input delivery, the target app and the provider add their own time.
 
 `wait_for` stops reading the accessibility tree as soon as its text appears. Windows defers child queries until a node is visible, and macOS reuses its accessibility attribute names. Each observation shares one tree-reading time budget across the window and its popups. Actions also reuse the click target already checked by the safety rules, and avoid adding another fixed pause after an explicit readiness wait. `cargo test typing::` and `cargo test tree::` check batching, cancellation, early exits, visibility and password redaction without typing into your apps.
 

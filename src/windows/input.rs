@@ -188,12 +188,13 @@ fn tap(vk: VIRTUAL_KEY) -> Result<()> {
 }
 
 /// Types text in short batches, checking for a stop before each batch or special key.
-pub fn type_text(text: &str, go_on: impl Fn() -> bool) -> Result<()> {
+/// `line_break` is what starts a new line in the app that gets the text.
+pub fn type_text(text: &str, line_break: &Combo, go_on: impl Fn() -> bool) -> Result<()> {
     use crate::typing::{self, Part};
     // Reuse the buffer; each UTF-16 unit needs a down and an up event.
     let mut events = Vec::with_capacity(typing::MAX_UNITS * 2);
     typing::type_text(text, go_on, |part| match part {
-        Part::Return => tap(VK_RETURN),
+        Part::LineBreak => press(line_break),
         Part::Tab => tap(VK_TAB),
         Part::Text(text) => {
             events.clear();

@@ -114,11 +114,12 @@ fn tap_key(code: CGKeyCode, flags: CGEventFlags) -> Result<()> {
 }
 
 /// Types text in short batches, checking for a stop before each batch or special key.
-pub fn type_text(text: &str, go_on: impl Fn() -> bool) -> Result<()> {
+/// `line_break` is what starts a new line in the app that gets the text.
+pub fn type_text(text: &str, line_break: &Combo, go_on: impl Fn() -> bool) -> Result<()> {
     use crate::typing::{self, Part};
     let source = source()?;
     typing::type_text(text, go_on, |part| match part {
-        Part::Return => tap_key(KeyCode::RETURN, CGEventFlags::empty()),
+        Part::LineBreak => press(line_break),
         Part::Tab => tap_key(KeyCode::TAB, CGEventFlags::empty()),
         Part::Text(text) => {
             for down in [true, false] {
