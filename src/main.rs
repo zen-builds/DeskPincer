@@ -122,7 +122,7 @@ fn app(opening: update::Opening) -> anyhow::Result<()> {
     let permission_note = platform::permissions::prepare_build().err().map(|e| format!("Could not reset DeskPincer's permissions after this update: {e:#}"));
     let agent = agent::Agent::new(ctl.clone(), settings.clone(), socket.clone());
     let desk = Arc::new(desktop::Desktop::new(ctl.clone()));
-    mcp::serve(&socket, desk, agent.pid.clone())?;
+    mcp::serve(&socket, Arc::new(agent::Relay { tools: desk, agent: agent.clone() }), agent.pid.clone())?;
 
     let stopper = agent.clone();
     hooks::watch(ctl.clone(), move |why| stopper.stop(why));

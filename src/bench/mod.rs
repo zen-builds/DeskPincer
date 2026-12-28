@@ -8,12 +8,13 @@ mod before;
 use super::*;
 use crate::provider::Provider;
 use crate::usage::{Report, Tokens};
-use crate::wire::{self, Setup, Signal};
+use crate::wire::{self, Setup, Signal, Wire};
 #[cfg(target_os = "macos")]
 use {objc2::{runtime::AnyObject, AnyThread}, objc2_app_kit::*, objc2_foundation::*};
 use std::io::{BufRead, BufReader, Write};
-use std::process::Stdio;
+use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::AtomicU32;
+use std::sync::mpsc::{channel, Receiver};
 
 const SCREEN: (f64, f64) = (1440.0, 900.0);
 
@@ -505,6 +506,36 @@ impl Tools for Pretend {
     }
 }
 
+/// Hands over pictures as `agent::Relay` does.
+struct Relay {
+    desk: Arc<Pretend>,
+    line: Arc<Mutex<Option<(Box<dyn Wire>, ChildStdin)>>>,
+    taken: Mutex<Receiver<()>>,
+}
+
+impl Tools for Relay {
+    fn begin(&self) {
+        self.desk.begin();
+    }
+
+    fn list(&self) -> Value {
+        self.desk.list()
+    }
+
+    fn call(&self, name: &str, args: Value) -> Value {
+        let mut result = self.desk.call(name, args);
+        let sent = self.line.lock().unwrap().as_mut().is_some_and(|(wire, stdin)| {
+            let signals = wire::show_apart(&mut **wire, &mut result);
+            signals.iter().flatten().for_each(|s| if let Signal::Send(m) = s { writeln!(stdin, "{m}").unwrap() });
+            signals.is_some()
+        });
+        if sent {
+            let _ = self.taken.lock().unwrap().recv_timeout(Duration::from_secs(2));
+        }
+        result
+    }
+}
+
 struct Task {
     name: &'static str,
     /// The app in front at the start.
@@ -547,17 +578,19 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let socket = std::env::temp_dir().join(format!("dpb-{}-{}.sock", std::process::id(), COUNT.fetch_add(1, SeqCst)));
     let pid = Arc::new(AtomicU32::new(0));
-    crate::mcp::serve(&socket, desk.clone(), pid.clone()).unwrap();
+    let (taken, wait) = channel();
+    let line = Arc::new(Mutex::new(None));
+    crate::mcp::serve(&socket, Arc::new(Relay { desk: desk.clone(), line: line.clone(), taken: Mutex::new(wait) }), pid.clone()).unwrap();
     let folder = std::env::temp_dir().join("deskpincer-bench");
     std::fs::create_dir_all(&folder).unwrap();
     let mut settings = crate::settings::Settings::default();
     if let Some(n) = std::env::var("DESKPINCER_BENCH_CONTEXT").ok().and_then(|n| n.parse().ok()) {
         settings.ollama_context = n;
     }
-    let program = settings.program(provider).or_else(|| provider.is_api().then(|| std::env::var_os("DESKPINCER_TEST_BRIDGE").expect("DESKPINCER_TEST_BRIDGE").into())).or_else(|| crate::process::find_programs(&[provider.id()]).remove(0)).expect("the provider is not installed");
+    let program = settings.program(provider).or_else(|| provider.is_api().then(|| std::env::var_os("DESKPINCER_TEST_BRIDGE").expect("DESKPINCER_TEST_BRIDGE").into())).or_else(|| crate::process::find_programs(&[provider.program()]).remove(0)).expect("the provider is not installed");
     let mut command = crate::process::agent_command(&program);
     let api = provider.is_api().then(|| settings.reach(provider).unwrap());
-    let mut wire = wire::prepare(provider, &mut command, Setup {
+    let wire = wire::prepare(provider, &mut command, Setup {
         bridge: std::env::var_os("DESKPINCER_TEST_BRIDGE").expect("DESKPINCER_TEST_BRIDGE").into(),
         socket: socket.clone(),
         folder,
@@ -570,15 +603,17 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
     .unwrap();
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     pid.store(child.id(), SeqCst);
-    let mut stdin = child.stdin.take().unwrap();
+    *line.lock().unwrap() = Some((wire, child.stdin.take().unwrap()));
+    let ask = |f: &dyn Fn(&mut dyn Wire) -> Vec<Signal>| f(&mut *line.lock().unwrap().as_mut().unwrap().0);
     let mut requests = task.says.iter();
     let (mut said, mut total, mut limits, mut problem, mut cost) = (String::new(), Tokens::default(), String::new(), None, None);
     // Claude Code names each answer, sometimes in several messages. The others report usage once for each.
     let (mut answers, mut reports, mut model) = (std::collections::BTreeSet::new(), 0, None);
     let (mut before, mut reports_before, mut answers_before) = (Tokens::default(), 0, 0);
     let mut begun = Instant::now();
-    let mut signals = wire.open();
-    signals.extend(wire.prompt(requests.next().unwrap().to_string()));
+    let mut signals = ask(&|w| w.open());
+    let first = requests.next().unwrap();
+    signals.extend(ask(&|w| w.prompt(first.to_string())));
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     macro_rules! result {
         () => {{
@@ -593,7 +628,8 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
         let mut over = false;
         for s in signals.drain(..) {
             match s {
-                Signal::Send(m) => writeln!(stdin, "{m}").unwrap(),
+                Signal::Send(m) => writeln!(line.lock().unwrap().as_mut().unwrap().1, "{m}").unwrap(),
+                Signal::Taken => taken.send(()).unwrap(),
                 Signal::Say(t) => said = t,
                 Signal::Usage(Report::Total(t)) => {
                     reports += usize::from(t != total);
@@ -610,7 +646,7 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
         }
         if over {
             if let Some(r) = requests.next() {
-                signals = wire.prompt(r.to_string());
+                signals = ask(&|w| w.prompt(r.to_string()));
                 continue;
             }
             let Some(next) = tasks.next() else { break };
@@ -625,7 +661,8 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
             drop(inner);
             requests = task.says.iter();
             begun = Instant::now();
-            signals = wire.prompt(requests.next().unwrap().to_string());
+            let first = requests.next().unwrap();
+            signals = ask(&|w| w.prompt(first.to_string()));
             continue;
         }
         let Some(Ok(line)) = lines.next() else {
@@ -636,7 +673,7 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
         cost = m["total_cost_usd"].as_f64().or(cost);
         model = m["model"].as_str().map(String::from).or(model);
         answers.extend(m["message"]["id"].as_str().filter(|_| m["type"] == "assistant").map(String::from));
-        signals = wire.receive(&m);
+        signals = ask(&|w| w.receive(&m));
     }
     each(result!());
     let _ = child.kill();

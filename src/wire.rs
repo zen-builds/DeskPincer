@@ -12,7 +12,7 @@ mod direct;
 use crate::provider::Provider;
 use crate::usage::Report;
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -48,6 +48,8 @@ pub enum Signal {
     Say(String),
     /// The work ended, with the reason if it failed.
     Done(Option<String>),
+    /// The provider took a message in the middle of its work.
+    Taken,
     /// Whose account pays for this.
     Account(String),
     /// The models as ID and title, and the one in use.
@@ -70,7 +72,26 @@ pub trait Wire: Send {
     fn get_ready(&mut self) -> Vec<Signal> {
         vec![]
     }
+    /// How to hand over pictures apart from the result of a tool. None if they can stay in it.
+    fn show(&mut self, _pictures: Vec<Value>) -> Option<Vec<Signal>> {
+        None
+    }
     fn receive(&mut self, message: &Value) -> Vec<Signal>;
+}
+
+/// Takes the pictures out of a tool's result if the provider would not show them to the model, and returns
+/// what to send instead. The result must wait for `Signal::Taken`, or the model would go on without them.
+pub fn show_apart(wire: &mut dyn Wire, result: &mut Value) -> Option<Vec<Signal>> {
+    let content = result.get_mut("content")?.as_array_mut()?;
+    let is_picture = |c: &Value| c["type"] == "image";
+    let pictures: Vec<_> = content.iter().filter(|c| is_picture(c)).cloned().collect();
+    if pictures.is_empty() {
+        return None;
+    }
+    let signals = wire.show(pictures)?;
+    content.retain(|c| !is_picture(c));
+    content.push(json!({"type": "text", "text": "The picture is in the message next to this result."}));
+    Some(signals)
 }
 
 /// Adds the arguments to `command` and returns what speaks the provider's language.
@@ -79,7 +100,7 @@ pub fn prepare(provider: Provider, command: &mut Command, setup: Setup) -> Resul
     Ok(match provider {
         Provider::Claude => Box::new(claude::prepare(command, &setup)),
         Provider::Codex => Box::new(codex::prepare(command, setup)),
-        Provider::Gemini | Provider::Copilot | Provider::OpenCode => Box::new(acp::prepare(provider, command, setup)?),
+        Provider::Antigravity | Provider::Gemini | Provider::Copilot | Provider::OpenCode => Box::new(acp::prepare(provider, command, setup)?),
         _ => Box::new(direct::prepare(provider, command, &setup)),
     })
 }

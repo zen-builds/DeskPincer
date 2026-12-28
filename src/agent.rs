@@ -4,6 +4,7 @@
 //! Signing in is entirely the provider's business. This app never sees a token.
 
 use crate::control::{Control, Event};
+use crate::mcp::Tools;
 use crate::process::{agent_command, Leash};
 use crate::provider::{self, Provider};
 use crate::settings::Settings;
@@ -15,6 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -102,11 +104,36 @@ pub struct Agent {
     waiting: Mutex<Vec<String>>,
     /// What the provider reported. Lock it last, and only for a moment.
     usage: Mutex<Usage>,
+    /// Told when the provider took a message in the middle of its work.
+    taken: Mutex<Option<Sender<()>>>,
+}
+
+/// The tools for the provider that `Agent` runs. Pictures go another way where the provider needs that.
+pub struct Relay {
+    pub tools: Arc<dyn Tools>,
+    pub agent: Arc<Agent>,
+}
+
+impl Tools for Relay {
+    fn begin(&self) {
+        self.tools.begin();
+    }
+
+    fn list(&self) -> Value {
+        self.tools.list()
+    }
+
+    fn call(&self, name: &str, args: Value) -> Value {
+        let run = self.agent.ctl.run_id();
+        let mut result = self.tools.call(name, args);
+        self.agent.show(run, &mut result);
+        result
+    }
 }
 
 impl Agent {
     pub fn new(ctl: Arc<Control>, settings: Arc<Mutex<Settings>>, socket: PathBuf) -> Arc<Self> {
-        Arc::new(Agent { ctl, settings, socket, pid: Arc::new(AtomicU32::new(0)), state: Mutex::default(), waiting: Mutex::default(), usage: Mutex::default() })
+        Arc::new(Agent { ctl, settings, socket, pid: Arc::new(AtomicU32::new(0)), state: Mutex::default(), waiting: Mutex::default(), usage: Mutex::default(), taken: Mutex::default() })
     }
 
     /// Looks for the installed providers and tells the menu. Returns the one to use, and where it is.
@@ -203,6 +230,7 @@ impl Agent {
         let mut child = cmd.spawn().with_context(|| format!("Could not start {}", path.display()))?;
         let leash = Leash::on(&child);
         self.pid.store(child.id(), SeqCst);
+        self.ctl.call_limit.store(provider.call_limit().map_or(0, |l| l.as_secs()), SeqCst);
         state.serial += 1;
         let serial = state.serial;
         let stdin = child.stdin.take().unwrap();
@@ -338,6 +366,24 @@ impl Agent {
         Ok(())
     }
 
+    /// Sends the pictures in the result of a tool as a message, if the provider would not pass them on.
+    fn show(self: &Arc<Self>, run: u64, result: &mut Value) {
+        let (taken, wait) = channel();
+        {
+            let mut state = self.state.lock().unwrap();
+            // After a stop, a message would start the work again.
+            if !self.ctl.live(run) || state.stopping.is_some() {
+                return;
+            }
+            let Some(session) = state.session.as_mut() else { return };
+            let Some(signals) = wire::show_apart(&mut *session.wire, result) else { return };
+            *self.taken.lock().unwrap() = Some(taken);
+            // If this fails, the provider has ended and nobody reads the result either.
+            let _ = self.act_on(&mut state, signals);
+        }
+        let _ = wait.recv_timeout(Duration::from_secs(2));
+    }
+
     /// Stops the current work. Actions end immediately, before the provider even hears about it.
     pub fn stop(self: &Arc<Self>, why: &str) {
         let run = {
@@ -440,6 +486,11 @@ impl Agent {
                     self.ctl.busy.store(false, SeqCst);
                     self.ctl.acted.store(false, SeqCst);
                     self.ctl.emit(why.map_or(Event::Idle, Event::Problem));
+                }
+                Signal::Taken => {
+                    if let Some(taken) = self.taken.lock().unwrap().take() {
+                        let _ = taken.send(());
+                    }
                 }
                 Signal::Usage(report) => self.count(|u| u.take(report)),
                 Signal::Account(text) => self.ctl.emit(Event::Account(text)),

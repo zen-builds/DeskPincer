@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 pub enum Provider {
     Claude,
     Codex,
+    Antigravity,
     Gemini,
     Copilot,
     OpenCode,
@@ -31,15 +32,17 @@ pub enum Provider {
 use Provider::*;
 
 /// In the order of the menu, which is also the order of preference until the user picks one.
-pub const ALL: [Provider; 11] = [Claude, Codex, Gemini, Copilot, OpenCode, Ollama, Anthropic, OpenAi, Google, OpenRouter, Custom];
-const PROGRAMS: [Provider; 5] = [Claude, Codex, Gemini, Copilot, OpenCode];
+/// Antigravity comes before Gemini CLI, which no longer takes the personal Google accounts that most people have.
+pub const ALL: [Provider; 12] = [Claude, Codex, Antigravity, Gemini, Copilot, OpenCode, Ollama, Anthropic, OpenAi, Google, OpenRouter, Custom];
+const PROGRAMS: [Provider; 6] = [Claude, Codex, Antigravity, Gemini, Copilot, OpenCode];
 
 impl Provider {
-    /// The name in the settings file, which is also the name of the program if it is one.
+    /// The name in the settings file.
     pub fn id(self) -> &'static str {
         match self {
             Claude => "claude",
             Codex => "codex",
+            Antigravity => "antigravity",
             Gemini => "gemini",
             Copilot => "copilot",
             OpenCode => "opencode",
@@ -52,10 +55,19 @@ impl Provider {
         }
     }
 
+    /// The name of the program, if it is one.
+    pub fn program(self) -> &'static str {
+        match self {
+            Antigravity => "agy",
+            _ => self.id(),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Claude => "Claude Code",
             Codex => "Codex",
+            Antigravity => "Antigravity CLI",
             Gemini => "Gemini CLI",
             Copilot => "GitHub Copilot CLI",
             OpenCode => "OpenCode",
@@ -84,6 +96,12 @@ impl Provider {
             p if p.is_api() => "not set up",
             _ => "not installed",
         }
+    }
+
+    /// How long it waits for one of our tools, if we cannot tell it to wait for as long as a question to the user takes.
+    pub fn call_limit(self) -> Option<Duration> {
+        // Antigravity CLI has a setting for this, but not for servers that come with a session.
+        (self == Antigravity).then_some(Duration::from_secs(180))
     }
 
     /// Whether it is of no use without a key. The others in `is_api` can have one.
@@ -130,6 +148,7 @@ impl Provider {
             Custom => "",
             Claude => "claude.com/claude-code",
             Codex => "developers.openai.com/codex",
+            Antigravity => "antigravity.google/docs/cli/install",
             Gemini => "geminicli.com",
             Copilot => "github.com/features/copilot/cli",
             OpenCode => "opencode.ai",
@@ -141,7 +160,7 @@ impl Provider {
             Codex => "codex login",
             Copilot => "copilot login",
             OpenCode => "opencode auth login",
-            _ => self.id(),
+            _ => self.program(),
         }
     }
 
@@ -164,11 +183,14 @@ impl Provider {
         format!("{} is not signed in. Run “{}” in {terminal}, sign in, then try again.", self.name(), self.sign_in_command())
     }
 
-    /// What `--version` says, for names that other programs use too: AWS also has a `copilot`.
-    fn signature(self) -> Option<&'static str> {
+    /// What to check in the answer to `--version`, for names that other programs use too: AWS also has a `copilot`.
+    fn signature(self) -> Option<fn(&str) -> bool> {
         match self {
-            Codex => Some("codex"),
-            Copilot => Some("GitHub Copilot"),
+            Codex => Some(|v| v.contains("codex")),
+            Copilot => Some(|v| v.contains("GitHub Copilot")),
+            // The Antigravity editor had an `agy` too, which only opens windows. Like other editors of
+            // its family it adds lines with the build and the processor.
+            Antigravity => Some(|v| v.trim().lines().count() == 1),
             // These print only a number. They give their name when they start, see `wire.rs`.
             _ => None,
         }
@@ -182,7 +204,7 @@ impl Provider {
         }
         // No answer in time says nothing about the next try, so it is not remembered.
         let Some(version) = version(program) else { return false };
-        let real = version.contains(signature);
+        let real = signature(&version);
         KNOWN.lock().unwrap().get_or_insert_default().insert(program.into(), real);
         real
     }
@@ -208,7 +230,7 @@ pub type Found = Vec<(Provider, Option<PathBuf>)>;
 
 /// Looks for every provider. Takes a moment, so not for the UI's thread.
 pub fn scan(settings: &Settings) -> Found {
-    let paths = find_programs(&PROGRAMS.map(Provider::id));
+    let paths = find_programs(&PROGRAMS.map(Provider::program));
     let ready = |p: Provider| match p {
         Ollama => crate::api::ollama_answers(&settings.address(p)),
         Custom => !settings.address(p).is_empty(),
@@ -257,11 +279,17 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("deskpincer-provider-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (file, says, real) in [("aws", "copilot version: v1.34.0", false), ("github", "GitHub Copilot CLI 1.0.129.", true)] {
+        let editor = "1.107.0\n0123456789abcdef\narm64";
+        for (provider, file, says, real) in [
+            (Copilot, "aws", "copilot version: v1.34.0", false),
+            (Copilot, "github", "GitHub Copilot CLI 1.0.129.", true),
+            (Antigravity, "editor", editor, false),
+            (Antigravity, "agy", "1.6.4", true),
+        ] {
             let path = dir.join(file);
             std::fs::write(&path, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert_eq!(Copilot.is_really(&path), real);
+            assert_eq!(provider.is_really(&path), real, "{file}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
