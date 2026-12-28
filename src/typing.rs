@@ -9,7 +9,8 @@ pub const BATCH_DELAY_MS: u64 = 8;
 #[derive(Debug, PartialEq)]
 pub enum Part<'a> {
     Text(&'a str),
-    Return,
+    /// Which key this is depends on the app: see `guard::line_break`.
+    LineBreak,
     Tab,
 }
 
@@ -22,8 +23,8 @@ pub fn type_text(text: &str, go_on: impl Fn() -> bool, mut send: impl FnMut(Part
             bail!("Stopped while typing.");
         }
         let (part, bytes) = match remaining.as_bytes()[0] {
-            b'\r' => (Part::Return, if remaining.starts_with("\r\n") { 2 } else { 1 }),
-            b'\n' => (Part::Return, 1),
+            b'\r' => (Part::LineBreak, if remaining.starts_with("\r\n") { 2 } else { 1 }),
+            b'\n' => (Part::LineBreak, 1),
             b'\t' => (Part::Tab, 1),
             _ => {
                 let (mut bytes, mut units) = (0, 0);
@@ -59,7 +60,7 @@ mod tests {
                     assert!(!s.contains(['\r', '\n', '\t']));
                     output.push_str(s);
                 }
-                Part::Return => output.push('\n'),
+                Part::LineBreak => output.push('\n'),
                 Part::Tab => output.push('\t'),
             }
             Ok(())
