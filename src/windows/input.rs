@@ -5,7 +5,9 @@ use crate::geom::Point;
 use anyhow::{anyhow, bail, Result};
 use std::thread::sleep;
 use std::time::Duration;
-use windows::Win32::Foundation::POINT;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::UI::Controls::EM_REPLACESEL;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -187,10 +189,30 @@ fn tap(vk: VIRTUAL_KEY) -> Result<()> {
     Ok(())
 }
 
+/// Puts text at the cursor of an edit control and waits until it is there.
+fn insert(editor: HWND, text: &str) -> Result<()> {
+    let text = HSTRING::from(text);
+    // The 1 lets the user undo it.
+    let done = unsafe { SendMessageTimeoutW(editor, EM_REPLACESEL, WPARAM(1), LPARAM(text.as_ptr() as isize), SMTO_ABORTIFHUNG, 5000, None) };
+    if done.0 == 0 {
+        bail!("The editor did not take the text. Look again.");
+    }
+    Ok(())
+}
+
 /// Types text in short batches, checking for a stop before each batch or special key.
 /// `line_break` is what starts a new line in the app that gets the text.
 pub fn type_text(text: &str, line_break: &Combo, go_on: impl Fn() -> bool) -> Result<()> {
     use crate::typing::{self, Part};
+    // Notepad looks up each typed character late and gets the newest one instead, so
+    // "Hello" can arrive as "ooooo". Hand it the text itself.
+    if let Some(editor) = super::ax::El::focused().and_then(|e| e.rich_editor()) {
+        return typing::type_text(text, go_on, |part| match part {
+            Part::LineBreak => insert(editor, "\r"),
+            Part::Tab => insert(editor, "\t"),
+            Part::Text(text) => insert(editor, text),
+        });
+    }
     // Reuse the buffer; each UTF-16 unit needs a down and an up event.
     let mut events = Vec::with_capacity(typing::MAX_UNITS * 2);
     typing::type_text(text, go_on, |part| match part {
@@ -308,6 +330,23 @@ pub fn press(combo: &Combo) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inserted_text_arrives_whole_and_at_the_cursor() {
+        use windows::core::w;
+        unsafe {
+            let edit = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), w!("[]"), WINDOW_STYLE(0), 0, 0, 100, 100, None, None, None, None).unwrap();
+            SendMessageW(edit, windows::Win32::UI::Controls::EM_SETSEL, Some(WPARAM(1)), Some(LPARAM(1)));
+            for part in ["Hello ", "日本", "🦀"] {
+                insert(edit, part).unwrap();
+            }
+            let mut buf = [0u16; 64];
+            let n = GetWindowTextW(edit, &mut buf) as usize;
+            DestroyWindow(edit).unwrap();
+            assert_eq!(String::from_utf16_lossy(&buf[..n]), "[Hello 日本🦀]");
+            assert!(insert(edit, "gone").is_err());
+        }
+    }
 
     #[test]
     fn combos() {
