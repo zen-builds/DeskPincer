@@ -3,6 +3,8 @@ name = "deskpincer"
 version = "0.7.1"
 edition = "2021"
 description = "Tell an AI what to do on your computer, and watch it happen."
+license = "MIT"
+repository = "https://github.com/zen-builds/DeskPincer"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

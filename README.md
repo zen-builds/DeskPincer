@@ -1,18 +1,66 @@
-<img src="icons/icon.png" width="128" alt="A crab that is also a monitor">
+<div align="center">
+
+<img src="icons/icon.png" width="112" alt="DeskPincer's icon: a crab that is also a monitor">
 
 # DeskPincer
 
-Tell an AI what to do on your Mac or Windows PC, by typing or by voice, and watch it happen. It reads the screen, moves the mouse and types, in the apps you already use.
+**The open-source alternative to OpenAI Skydive, for macOS and Windows, with the AI you choose.**
+
+Say or type what you want done, and watch it happen in the apps you already use.
+
+[![Latest release](https://img.shields.io/github/v/release/zen-builds/DeskPincer?label=release&color=22b573)](https://github.com/zen-builds/DeskPincer/releases/latest)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-4350e6)](LICENSE)
+![macOS and Windows](https://img.shields.io/badge/macOS%20%7C%20Windows-0f1a2a)
+![Written in Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
+
+**[Download](https://github.com/zen-builds/DeskPincer/releases/latest)** · [Set up](#set-up) · [Providers](#providers) · [Voice](#voice) · [Safety](#safety) · [Privacy](#what-stays-on-your-computer-and-what-is-sent) · [Build it yourself](#build-it-yourself)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
+  <img src="docs/images/chat-light.png" width="760" alt="DeskPincer writing a note in Notepad, then correcting it when asked">
+</picture>
+
+</div>
+
+## What it does
+
+DeskPincer is a computer-use agent for your desktop: it reads the screen, moves the mouse and types, by voice or by text.
 
 - **"Edit this photo in Lightroom so the sky looks more dramatic."** It does the whole edit, checks the result and offers a next step.
 - **"No, the other one."** Correct it at any time. It drops the steps it had planned and follows you.
 - **"Where do I change the font?"** It can circle things on the screen instead of clicking them.
 
-You choose the AI: the subscription you already have, through [Claude Code, Codex or another app](#apps-you-are-signed-in-to), [your own API key](#your-own-api-key), or a free model on your own computer with [Ollama](#ollama). Written in Rust.
+And it stays yours to control:
 
-**[Download the latest release](https://github.com/zen-builds/DeskPincer/releases/latest)** for macOS or Windows, then follow [Set up](#set-up).
+- **Any AI.** Use the plan you already have through [Claude Code, Codex, Copilot and others](#apps-you-are-signed-in-to), [your own API key](#your-own-api-key), or a free model on your own computer with [Ollama](#ollama).
+- **Private voice.** Speech becomes text [on your computer](#voice), and the sound is never sent.
+- **Asks first.** It checks with you before it [sends, buys or deletes](#safety), and Esc stops it at any time.
+- **No middleman.** No DeskPincer account, server or analytics.
 
-[Set up](#set-up) · [Control panel](#control-panel) · [Providers](#providers) · [Use](#use) · [Voice](#voice) · [Safety](#safety) · [Privacy](#what-stays-on-your-computer-and-what-is-sent) · [Settings](#settings) · [Updates](#updates) · [Troubleshooting](#troubleshooting-on-macos) · [Build it yourself](#build-it-yourself) · [Code](#code)
+<div align="center">
+
+| Choose your AI | Speak instead of typing |
+| :---: | :---: |
+| <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/models-dark.png">  <img src="docs/images/models-light.png" width="400" alt="The Models page: Claude Code, Ollama and API keys"></picture> | <picture>  <source media="(prefers-color-scheme: dark)" srcset="docs/images/voice-dark.png">  <img src="docs/images/voice-light.png" width="400" alt="The Voice page: Whisper speech models that run on your computer"></picture> |
+
+<sub>The control panel on Windows, with example content.</sub>
+
+</div>
+
+## DeskPincer and OpenAI Skydive
+
+[Skydive](https://openai.com/index/meet-skydive/) is OpenAI's way to use a computer by talking to ChatGPT. DeskPincer does the same kind of work, but is open source and not tied to one AI.
+
+|              | DeskPincer                                                              | OpenAI Skydive                              |
+| ------------ | ----------------------------------------------------------------------- | ------------------------------------------- |
+| Systems      | macOS (Apple silicon) and Windows                                       | macOS and Windows, in the ChatGPT app       |
+| AI           | Claude, ChatGPT, Gemini, Copilot, OpenRouter, Ollama and others         | OpenAI's models                             |
+| What you need | A plan, an API key, or nothing but your own computer with Ollama       | ChatGPT Pro or Business Premium             |
+| Local models | Yes, with Ollama, LM Studio, llama.cpp or vLLM                          | Not mentioned                               |
+| Sees         | Screenshots and window text, step by step                               | Live video of the desktop, made for speed   |
+| Source code  | Open, under the [MIT licence](LICENSE)                                  | Closed                                      |
+
+<sub>Skydive as OpenAI described it in December 2026, and it may have changed since. DeskPincer is an independent project, not affiliated with or endorsed by OpenAI.</sub>
 
 ## Set up
 
@@ -365,7 +413,7 @@ cargo build --release
 
 ## Contributing
 
-Contributions are welcome. The `master` branch is protected, so changes go in through a pull request: fork the repository, make your change on a branch and open a PR. A maintainer has to approve any workflows that run on your first PR. Please report security problems privately through the repository's Security tab rather than in a public issue.
+Contributions are welcome. The `master` branch is protected, so changes go in through a pull request: fork the repository, make your change on a branch and open a PR. A maintainer has to approve any workflows that run on your first PR. What you contribute is under the same [MIT licence](LICENSE). Please report security problems privately through the repository's Security tab rather than in a public issue.
 
 ## Code
 
@@ -418,3 +466,7 @@ gh secret set UPDATE_SIGNING_KEY --repo zen-builds/DeskPincer < ~/deskpincer-upd
 Commit `scripts/update-public-key.pem`. Keep the private key somewhere safe, such as a password manager, and never in the repository. Installed apps trust only this key: if it is lost, they cannot update themselves any more, and if it leaks, someone else could write their updates.
 
 The icons are drawn from `icons/mark.png` with `swift scripts/icon.swift icons`. `icons/icon.ico`, the icon of the Windows program, is `icons/icon.png` in the usual sizes from 16 to 256 pixels, so make it again when that changes.
+
+## Licence
+
+[MIT](LICENSE). The libraries, speech engine, voice models and AI providers that DeskPincer uses have licences and terms of their own.
