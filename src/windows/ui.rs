@@ -5,6 +5,7 @@ use super::motion::{self, Glide};
 use super::paint::{self, font, measure, rect, wide, Canvas, AMBER, INK};
 use super::{apps, capture};
 use crate::agent::Agent;
+use crate::commands;
 use crate::console::{self, Console};
 use crate::control::{Control, Event, Mark};
 use crate::geom::{Point, Rect};
@@ -38,6 +39,8 @@ const WIDTH: f64 = 460.0;
 const PAD: f64 = 16.0;
 /// Height of the input row with one line of text in it.
 const ROW: f64 = 50.0;
+/// Width of the buttons next to the text field.
+const BESIDE: f64 = 100.0;
 /// The usage line under it.
 const FOOT: f64 = 22.0;
 const MAX_LINES: i32 = 6;
@@ -138,9 +141,10 @@ enum Button {
     TurnOff,
     Usage,
     Microphone,
+    NewChat,
 }
 
-const BUTTONS: usize = 9;
+const BUTTONS: usize = 10;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
@@ -305,6 +309,8 @@ pub struct Ui {
     view: RefCell<View>,
     history: RefCell<History>,
     expanded: Cell<bool>,
+    /// The commands that fit what is being typed, shown instead of anything else.
+    hints: RefCell<Option<String>>,
     layout: RefCell<Layout>,
     moves: RefCell<Moves>,
     smooth: Cell<bool>,
@@ -450,6 +456,40 @@ impl talk::Panel for Ui {
         self.ctl.panel_has_keyboard.store(self.has_keyboard(), SeqCst);
     }
 
+    fn explain(&self, text: String) {
+        self.needs_mic.set(false);
+        self.explaining.set(false);
+        self.expanded.set(false);
+        self.view.borrow_mut().reply = text;
+        self.moves.borrow_mut().fade.jump(0.0);
+        self.arrange();
+        self.raise();
+    }
+
+    fn new_conversation(&self) {
+        self.expanded.set(false);
+        self.agent.reset();
+    }
+
+    fn toggle_history(&self) {
+        self.explaining.set(false);
+        self.expanded.set(!self.expanded.get());
+        self.layout.borrow_mut().long = 0;
+        self.moves.borrow_mut().fade.jump(0.0);
+        self.arrange();
+        let mut m = self.moves.borrow_mut();
+        // Opens at the newest message, without racing past the older ones.
+        let end = m.scroll.to;
+        m.scroll.jump(end);
+    }
+
+    fn toggle_usage(&self) {
+        self.expanded.set(false);
+        self.explaining.set(!self.explaining.get());
+        self.moves.borrow_mut().fade.jump(0.0);
+        self.arrange();
+    }
+
     fn field_is_empty(&self) -> bool {
         text_in(self.input).trim().is_empty()
     }
@@ -545,6 +585,7 @@ impl Ui {
                 view: RefCell::default(),
                 history: RefCell::default(),
                 expanded: Cell::new(false),
+                hints: RefCell::default(),
                 layout: RefCell::default(),
                 moves: RefCell::new(Moves::new()),
                 smooth: Cell::new(motion::wanted()),
@@ -677,7 +718,7 @@ impl Ui {
             OPEN_PANEL => console::open(self),
             OPEN => self.show(),
             NEW_CHAT => {
-                self.agent.reset();
+                self.new_conversation();
                 self.show();
             }
             QUIT => self.quit(),
@@ -718,7 +759,7 @@ impl Ui {
     fn place_input(&self) {
         let (left, bottom) = self.anchor.get();
         let line = measure(self.fonts.borrow().input, "Ag", 1000).1;
-        let (row, width) = (self.px(ROW), self.px(WIDTH - 2.0 * PAD - 68.0));
+        let (row, width) = (self.px(ROW), self.px(WIDTH - 2.0 * PAD - BESIDE));
         // Further lines grow upwards, away from the usage line.
         let (bottom, tall) = (bottom - self.px(FOOT) - (row - line) / 2, line * self.lines.get());
         unsafe {
@@ -729,12 +770,17 @@ impl Ui {
 
     /// Makes room for what is typed, up to a few lines. Beyond that the field scrolls.
     fn typed(&self) {
+        let hints = commands::hints(&text_in(self.input));
+        let other = *self.hints.borrow() != hints;
+        self.hints.replace(hints);
         let lines = unsafe { SendMessageW(self.input, EM_GETLINECOUNT, None, None) }.0.clamp(1, MAX_LINES as isize) as i32;
         if self.lines.replace(lines) != lines {
             self.place_input();
             self.arrange();
             // What scrolled away while there was less room comes back.
             unsafe { SendMessageW(self.input, EM_SCROLLCARET, None, None) };
+        } else if other {
+            self.arrange();
         }
     }
 
@@ -809,6 +855,10 @@ impl Ui {
         }
         set_text(self.input, "");
         self.typed();
+        if let Some(command) = commands::parse(text) {
+            // The keyboard stays here, for the request that comes next.
+            return commands::run(self, command);
+        }
         self.let_go();
         self.send(text.to_string());
     }
@@ -822,23 +872,12 @@ impl Ui {
             Button::Microphone => {
                 let _ = apps::open_url("ms-settings:privacy-microphone");
             }
-            Button::Usage => {
-                self.expanded.set(false);
-                self.explaining.set(!self.explaining.get());
-                self.moves.borrow_mut().fade.jump(0.0);
-                self.arrange();
-            }
+            Button::Usage => self.toggle_usage(),
             Button::Mic => talk::press(self),
-            Button::History => {
-                self.explaining.set(false);
-                self.expanded.set(!self.expanded.get());
-                self.layout.borrow_mut().long = 0;
-                self.moves.borrow_mut().fade.jump(0.0);
-                self.arrange();
-                let mut m = self.moves.borrow_mut();
-                // Opens at the newest message, without racing past the older ones.
-                let end = m.scroll.to;
-                m.scroll.jump(end);
+            Button::History => self.toggle_history(),
+            Button::NewChat => {
+                self.new_conversation();
+                self.show();
             }
         }
     }
@@ -961,7 +1000,9 @@ impl Ui {
             y = item.bubble.unwrap_or(item.at).bottom;
             items.push(item);
         };
-        if self.expanded.get() {
+        if let Some(hints) = &*self.hints.borrow() {
+            add(Style::Plain, hints);
+        } else if self.expanded.get() {
             let history = self.history.borrow();
             if history.entries().is_empty() {
                 add(Style::Step, NOTHING_YET);
@@ -1043,6 +1084,8 @@ impl Ui {
         l.buttons.push((Button::History, RECT { left: right - tall, top, right, bottom: top + tall }));
         let right = right - tall - px(4.0);
         l.buttons.push((Button::Mic, RECT { left: right - tall, top, right, bottom: top + tall }));
+        let right = right - tall - px(4.0);
+        l.buttons.push((Button::NewChat, RECT { left: right - tall, top, right, bottom: top + tall }));
 
         {
             let mut m = self.moves.borrow_mut();
@@ -1242,8 +1285,21 @@ impl Ui {
                     p.line(Point::new(x, y + 4.8 * s), Point::new(x, y + 7.4 * s), 1.5 * s, color);
                     continue;
                 }
+                Button::NewChat => {
+                    p.round_box(boxed(r), 7.0 * s, None, c.button, warm);
+                    let (x, y) = ((r.left + r.right) as f64 / 2.0, (r.top + r.bottom) as f64 / 2.0);
+                    let color = mix(c.faint, c.text, warm);
+                    // A sheet of paper, and a pencil that leaves a gap in its corner.
+                    p.round_box(rect(x - 6.5 * s, y - 5.0 * s, 11.5 * s, 11.5 * s), 2.5 * s, Some(1.5 * s), color, 1.0);
+                    let (from, to) = (Point::new(x - 0.8 * s, y + 0.8 * s), Point::new(x + 6.0 * s, y - 6.0 * s));
+                    p.line(from, to, 5.0 * s, mix(c.back, c.button, warm));
+                    p.line(from, to, 1.8 * s, color);
+                    continue;
+                }
                 Button::Usage => {
-                    p.write(&self.spent.borrow().line(), fonts.small, mix(c.faint, c.text, warm), r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                    // The icon alone may not say enough, and there are no tooltips here.
+                    let line = if self.hovered.get() == Some(Button::NewChat) { "New conversation".into() } else { self.spent.borrow().line() };
+                    p.write(&line, fonts.small, mix(c.faint, c.text, warm), r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
                     continue;
                 }
                 Button::AllowAll => (trust::BUTTON, c.button, RED),

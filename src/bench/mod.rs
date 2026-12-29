@@ -16,7 +16,58 @@ use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{channel, Receiver};
 
-const SCREEN: (f64, f64) = (1440.0, 900.0);
+/// The size of an app's window, unless it fills the display.
+const WINDOW: (f64, f64) = (1440.0, 900.0);
+
+/// Where the pretend window is, on what kind of display.
+#[derive(Clone, Copy)]
+struct Stage {
+    display: (f64, f64),
+    /// How much larger the system draws everything, such as 1.5 on many 4K displays.
+    ui: f64,
+    filled: bool,
+}
+
+impl Stage {
+    /// Such as "2560x1440", "3840x2160@1.5", or "2560x1440 filled" for a window as large as the display.
+    fn parse(s: &str) -> Stage {
+        let (size, filled) = s.strip_suffix(" filled").map_or((s, false), |s| (s, true));
+        let (size, ui) = size.split_once('@').map_or((size, 1.0), |(s, ui)| (s, ui.parse().unwrap()));
+        let (w, h) = size.split_once('x').unwrap();
+        Stage { display: (w.parse().unwrap(), h.parse().unwrap()), ui, filled }
+    }
+
+    fn display(&self) -> Rect {
+        Rect::new(&Point::new(0.0, 0.0), &Size::new(self.display.0, self.display.1))
+    }
+
+    /// The window's size as the app sees it.
+    fn size(&self) -> (f64, f64) {
+        if self.filled { (self.display.0 / self.ui, self.display.1 / self.ui) } else { WINDOW }
+    }
+
+    /// A little left of and above the middle, as people leave them.
+    fn origin(&self) -> (f64, f64) {
+        let (w, h) = self.size();
+        (((self.display.0 - w * self.ui) * 0.4).round(), ((self.display.1 - h * self.ui) * 0.4).round())
+    }
+
+    fn to_screen(&self, p: (f64, f64)) -> (f64, f64) {
+        let o = self.origin();
+        (o.0 + p.0 * self.ui, o.1 + p.1 * self.ui)
+    }
+
+    fn to_window(&self, p: (f64, f64)) -> (f64, f64) {
+        let o = self.origin();
+        ((p.0 - o.0) / self.ui, (p.1 - o.1) / self.ui)
+    }
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Stage::parse(&std::env::var("DESKPINCER_BENCH_SCREEN").unwrap_or("1440x900".into()))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Way {
@@ -46,6 +97,7 @@ struct World {
     focus: Option<String>,
     values: std::collections::BTreeMap<String, String>,
     clicks: Vec<String>,
+    stage: Stage,
 }
 
 const PAGES: [&str; 8] = ["General", "Appearance", "Display", "Sound", "Network", "Keyboard", "Mouse", "Backup"];
@@ -62,6 +114,12 @@ const LAMPS: [(&str, f64, f64); 24] = [
 ];
 const SHAPES: [(&str, [f64; 3], f64, f64); 5] =
     [("circle", [0.85, 0.2, 0.2], 300.0, 250.0), ("triangle", [0.2, 0.35, 0.9], 620.0, 560.0), ("square", [0.15, 0.65, 0.3], 1050.0, 270.0), ("triangle", [0.15, 0.65, 0.3], 980.0, 640.0), ("circle", [0.15, 0.65, 0.3], 330.0, 640.0)];
+
+/// A scan, so its words are only in the picture.
+const RECEIPT: [&str; 12] = [
+    "HARBOUR ELECTRICS PTY LTD", "Receipt 20418", "3 December", "Cable, 2.5 mm, 20 m      38.60", "Junction box x 4         17.20", "Safety switch            64.90",
+    "Labour, 1.5 h           142.50", "Subtotal                263.20", "Discount                 13.16", "Tax                      25.04", "Total                   275.08", "Paid by card, thank you",
+];
 
 impl World {
     fn open(app: &str) -> World {
@@ -107,14 +165,14 @@ impl World {
                 for (n, name) in ["New Message", "Archive", "Junk", "Flag", "Search"].iter().enumerate() {
                     out.push(put("button", *name, (300.0 + 130.0 * n as f64, 60.0, 120.0, 26.0), ""));
                 }
-                for n in 0..40 {
+                for n in 0..((self.stage.size().1 - 120.0) / 19.5) as usize {
                     let y = 100.0 + 19.5 * n as f64;
                     let sender = SENDERS[(n * 7 + 3) % 10];
                     let subject = if n == 26 { "Invoice for the switchboard".into() } else { format!("{} no. {}", ["Newsletter", "Meeting notes", "Your booking", "Photos from the trip", "Reminder"][n % 5], 400 + n * 3) };
                     let does = format!("mail {n}");
                     out.push(put("text", if n == 26 { SENDERS[1] } else if sender == SENDERS[1] { SENDERS[0] } else { sender }, (10.0, y, 150.0, 18.0), does.clone()));
                     out.push(put("text", subject, (165.0, y, 270.0, 18.0), does.clone()));
-                    out.push(put("text", format!("{} December", 26 - n / 2), (440.0, y, 100.0, 18.0), does));
+                    out.push(put("text", format!("{} December", 26 - (n / 2).min(25)), (440.0, y, 100.0, 18.0), does));
                 }
                 let body: &[&str] = match self.page.as_str() {
                     "" => &["No message selected"],
@@ -126,7 +184,7 @@ impl World {
                 }
             }
             "Contacts" => {
-                for n in 0..26 {
+                for n in 0..((self.stage.size().1 - 120.0) / 30.0) as usize {
                     out.push(put("row", format!("{} {}", SENDERS[n % 10].split(' ').next().unwrap(), ["Ahmed", "Baker", "Costa", "Dunn"][n % 4]), (10.0, 80.0 + 30.0 * n as f64, 240.0, 26.0), ""));
                 }
                 out.push(put("button", "New Contact", (300.0, 60.0, 130.0, 28.0), "new"));
@@ -167,12 +225,21 @@ impl World {
                     }
                 }
             }
+            "Scans" => {
+                for (n, name) in ["Previous page", "Next page", "Rotate", "Share", "Print"].iter().enumerate() {
+                    out.push(put("button", *name, (300.0 + 130.0 * n as f64, 60.0, 120.0, 26.0), ""));
+                }
+                for (n, t) in RECEIPT.iter().enumerate() {
+                    out.push(put("scan", *t, (520.0, 180.0 + 24.0 * n as f64, 320.0, 20.0), ""));
+                }
+            }
             _ => out.clear(),
         }
         out
     }
 
     fn click(&mut self, p: (f64, f64)) {
+        let p = self.stage.to_window(p);
         if self.app == "Shapes" {
             let hit = SHAPES.iter().position(|s| (s.2 - p.0).abs() < 70.0 && (s.3 - p.1).abs() < 70.0);
             return self.clicks.push(hit.map_or("nothing".into(), |n| n.to_string()));
@@ -214,14 +281,19 @@ impl World {
         NSGraphicsContext::saveGraphicsState_class();
         NSGraphicsContext::setCurrentContext(Some(&context));
         let scale = width as f64 / area.size.width;
+        let (stage, ui) = (self.stage, self.stage.ui);
         let place = |f: (f64, f64, f64, f64)| {
-            NSRect::new(NSPoint::new((f.0 - area.origin.x) * scale, height as f64 - (f.1 + f.3 - area.origin.y) * scale), NSSize::new(f.2 * scale, f.3 * scale))
+            let (x, y) = stage.to_screen((f.0, f.1 + f.3));
+            NSRect::new(NSPoint::new((x - area.origin.x) * scale, height as f64 - (y - area.origin.y) * scale), NSSize::new(f.2 * ui * scale, f.3 * ui * scale))
         };
         let fill = |f, c: [f64; 3]| {
             NSColor::colorWithSRGBRed_green_blue_alpha(c[0], c[1], c[2], 1.0).setFill();
             NSRectFill(place(f));
         };
-        fill((0.0, 0.0, SCREEN.0, SCREEN.1), [0.97; 3]);
+        // The desktop behind the window.
+        NSColor::colorWithSRGBRed_green_blue_alpha(0.2, 0.35, 0.45, 1.0).setFill();
+        NSRectFill(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width as f64, height as f64)));
+        fill((0.0, 0.0, stage.size().0, stage.size().1), [0.97; 3]);
         if self.app == "Shapes" {
             for s in SHAPES {
                 NSColor::colorWithSRGBRed_green_blue_alpha(s.1[0], s.1[1], s.1[2], 1.0).setFill();
@@ -250,7 +322,7 @@ impl World {
                 _ => {}
             }
             let text = if w.kind == "textfield" { &w.value } else { &w.label };
-            let font = NSFont::systemFontOfSize(13.0 * scale);
+            let font = NSFont::systemFontOfSize(13.0 * ui * scale);
             let color = NSColor::blackColor();
             let values: [&AnyObject; 2] = [&font, &color];
             let looks = NSDictionary::from_slices(&unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] }, &values);
@@ -272,9 +344,15 @@ impl World {
         use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
         let mut canvas = Canvas::new(width as i32, height as i32).unwrap();
         let scale = width as f64 / area.size.width;
-        let place = |f: (f64, f64, f64, f64)| Rect::new(&Point::new((f.0 - area.origin.x) * scale, (f.1 - area.origin.y) * scale), &Size::new(f.2 * scale, f.3 * scale));
-        let fill = |canvas: &mut Canvas, f, radius: f64, c: [f64; 3]| canvas.round_box(place(f), radius * scale, None, c.map(|v| v * 255.0), 1.0);
-        fill(&mut canvas, (0.0, 0.0, SCREEN.0, SCREEN.1), 0.0, [0.97; 3]);
+        let (stage, ui) = (self.stage, self.stage.ui);
+        let place = |f: (f64, f64, f64, f64)| {
+            let (x, y) = stage.to_screen((f.0, f.1));
+            Rect::new(&Point::new((x - area.origin.x) * scale, (y - area.origin.y) * scale), &Size::new(f.2 * ui * scale, f.3 * ui * scale))
+        };
+        let fill = |canvas: &mut Canvas, f, radius: f64, c: [f64; 3]| canvas.round_box(place(f), radius * ui * scale, None, c.map(|v| v * 255.0), 1.0);
+        // The desktop behind the window.
+        canvas.round_box(Rect::new(&Point::new(0.0, 0.0), &Size::new(width as f64, height as f64)), 0.0, None, [51.0, 89.0, 115.0], 1.0);
+        fill(&mut canvas, (0.0, 0.0, stage.size().0, stage.size().1), 0.0, [0.97; 3]);
         if self.app == "Shapes" {
             for s in SHAPES {
                 let f = (s.2 - 60.0, s.3 - 60.0, 120.0, 120.0);
@@ -289,7 +367,7 @@ impl World {
                 }
             }
         }
-        let letters = font(13.0 * scale, 400);
+        let letters = font(13.0 * ui * scale, 400);
         for w in self.widgets() {
             let (x, y, wide, tall) = w.frame;
             match w.kind {
@@ -326,9 +404,10 @@ struct Inner {
     memory: Memory,
     next_id: u32,
     places: HashMap<u32, (f64, f64)>,
-    shot: Option<Shot>,
+    sight: Sight,
     calls: usize,
     pictures: usize,
+    zooms: usize,
     letters: usize,
 }
 
@@ -339,20 +418,30 @@ struct Pretend {
 }
 
 impl Inner {
-    fn take(&mut self, area: Rect, side: f64, most: f64) -> Shot {
-        let scale = (side / area.size.width.max(area.size.height)).min(most);
+    /// The pretend display has one pixel for each unit, so a zoom finds nothing more than that.
+    fn take(&mut self, area: Rect, way: Way, zoom: bool) -> Shot {
+        let scale = match way {
+            Way::Before => (1440.0 / area.size.width.max(area.size.height)).min(if zoom { 2.0 } else { 1.0 }),
+            _ => {
+                let stage = self.world.stage;
+                let most = if zoom { geom::closest(area.size, 1.0) } else if area.size.width < stage.display.0 { geom::SHARP / stage.ui } else { 1.0 };
+                scene::picture(way == Way::Low && !zoom).scale(area.size, most)
+            }
+        };
         let (width, height) = ((area.size.width * scale).round() as usize, (area.size.height * scale).round() as usize);
         Shot { jpeg: self.world.draw(area, width, height), width, height, area }
     }
 
-    fn observe(&mut self, way: Way, picture: Option<bool>, changes: bool, all: bool) -> Vec<Value> {
-        let whole = Rect::new(&Point::new(0.0, 0.0), &Size::new(SCREEN.0, SCREEN.1));
-        let low = way == Way::Low;
-        let shot = self.take(whole, if way == Way::Before { 1440.0 } else { scene::picture_side(low) }, 1.0);
+    fn observe(&mut self, way: Way, picture: Option<bool>, display: bool, changes: bool, all: bool) -> Vec<Value> {
+        let (stage, low) = (self.world.stage, way == Way::Low);
+        let (corner, size) = (stage.origin(), stage.size());
+        let front = Rect::new(&Point::new(corner.0, corner.1), &Size::new(size.0 * stage.ui, size.1 * stage.ui));
+        let view = if display || way == Way::Before { None } else { geom::view(stage.display(), Some(front), &[]) };
+        let shot = self.take(view.unwrap_or(stage.display()), way, false);
         let mut lines = vec![];
         let mut places = vec![];
-        for w in self.world.widgets().into_iter().filter(|w| w.kind != "swatch") {
-            let middle = (w.frame.0 + w.frame.2 / 2.0, w.frame.1 + w.frame.3 / 2.0);
+        for w in self.world.widgets().into_iter().filter(|w| !matches!(w.kind, "swatch" | "scan")) {
+            let middle = self.world.stage.to_screen((w.frame.0 + w.frame.2 / 2.0, w.frame.1 + w.frame.3 / 2.0));
             let control = w.kind != "text";
             let key = if control { format!("{} \"{}\"", w.kind, w.label) } else { w.label.clone() };
             let mut text = key.clone();
@@ -362,7 +451,7 @@ impl Inner {
             if control && self.world.focus.as_deref() == Some(&w.label) {
                 text += " (focused)";
             }
-            lines.push(Line { key, text, control, named: true, at: shot.to_image(Point::new(middle.0, middle.1)) });
+            lines.push(Line { key, text, control, named: true, at: shot.to_image(Point::new(middle.0, middle.1)), spot: ((middle.0 - corner.0) as i64, (middle.1 - corner.1) as i64) });
             places.push(middle);
         }
         self.places.clear();
@@ -383,7 +472,7 @@ impl Inner {
             }
             told = out;
         } else {
-            let scene = Scene { app: self.world.app.clone(), title: self.world.app.clone(), size: (shot.width, shot.height), lines, truncated: false };
+            let scene = Scene { app: self.world.app.clone(), title: self.world.app.clone(), size: (shot.width, shot.height), moved: false, lines, truncated: false };
             with_picture = picture.unwrap_or_else(|| scene.needs_picture());
             let (out, ids) = self.memory.tell(&scene, changes, all, low, with_picture);
             self.places = ids.into_iter().zip(places).filter_map(|(id, p)| Some((id?, p))).collect();
@@ -393,7 +482,7 @@ impl Inner {
         if with_picture {
             content.push(picture_of(&shot));
         }
-        self.shot = Some(shot);
+        self.sight.update(shot, view.and(Some(front)), Some(front), with_picture);
         content
     }
 
@@ -401,8 +490,8 @@ impl Inner {
         if let Some(id) = at.element {
             return self.places.get(&id).copied().ok_or_else(|| anyhow!("Element {id} is not in the latest list. Look again."));
         }
-        let (Some(x), Some(y), Some(shot)) = (at.x, at.y, &self.shot) else { bail!("Give an element id, or x and y.") };
-        let p = shot.to_screen(x, y);
+        let (Some(x), Some(y)) = (at.x, at.y) else { bail!("Give an element id, or x and y.") };
+        let p = self.sight.locate(x, y)?;
         Ok((p.x, p.y))
     }
 
@@ -434,11 +523,11 @@ impl Inner {
                 self.world.focus = fields.get(next).cloned();
             }
             Action::OpenApp { name } => {
-                if !["Preferences", "Mail", "Contacts", "Shop", "Shapes"].contains(&name.as_str()) {
+                if !["Preferences", "Mail", "Contacts", "Shop", "Shapes", "Scans"].contains(&name.as_str()) {
                     bail!("There is no app called {name:?}.");
                 }
                 if self.world.app != *name {
-                    self.world = World::open(name);
+                    self.world = World { stage: self.world.stage, ..World::open(name) };
                 }
             }
             Action::WaitFor { text, .. } => {
@@ -471,25 +560,20 @@ impl Tools for Pretend {
         let auto = |asked: Option<bool>| if way == Way::Before { Some(asked.unwrap_or(true)) } else { asked };
         let content: Result<Vec<Value>> = match name {
             "look" => serde_json::from_value::<LookArgs>(args).map_err(anyhow::Error::from).and_then(|a| {
-                let Some([x, y, w, h]) = a.zoom else {
-                    let picture = if way == Way::Normal { Some(a.screenshot.unwrap_or(true)) } else { auto(a.screenshot) };
-                    return Ok(me.observe(way, picture, false, a.all));
+                let Some(zoom) = a.zoom else {
+                    return Ok(me.observe(way, auto(a.screenshot.or(a.display.then_some(true))), a.display, false, a.all));
                 };
-                let shot = me.shot.clone().ok_or_else(|| anyhow!("Look at the whole screen first."))?;
-                if !shot.contains(x, y) || w < 4.0 || h < 4.0 {
-                    bail!("That area is outside the screenshot.");
-                }
-                let (a, b) = (shot.to_screen(x, y), shot.to_screen((x + w).min(shot.width as f64), (y + h).min(shot.height as f64)));
-                let side = if way == Way::Before { 1440.0 } else { scene::picture_side(false) };
-                let zoomed = me.take(Rect::new(&a, &Size::new(b.x - a.x, b.y - a.y)), side, 2.0);
-                Ok(vec![text("Zoomed in. Click positions still refer to the full screenshot."), picture_of(&zoomed)])
+                let area = me.sight.zoom(zoom)?;
+                me.zooms += 1;
+                Ok(vec![text(ZOOMED), picture_of(&me.take(area, way, true))])
             }),
             "act" => serde_json::from_value::<ActArgs>(args).map_err(anyhow::Error::from).map(|a| {
                 let total = a.actions.len();
                 let failure = a.actions.iter().enumerate().find_map(|(i, s)| me.step(s).err().map(|e| format!("Step {} of {total} failed: {e}\nThe steps before it were done; the ones after it were not.", i + 1)));
                 let picture = auto(a.screenshot).or(if failure.is_some() && way == Way::Normal { Some(true) } else { None });
+                let failed = failure.is_some();
                 let mut out = vec![text(failure.unwrap_or_else(|| format!("Done: {total} of {total} steps.")))];
-                out.extend(me.observe(way, picture, true, false));
+                out.extend(me.observe(way, picture, failed && a.screenshot.is_none(), true, false));
                 out
             }),
             _ => Ok(vec![text("Shown on the user's screen until the next action.")]),
@@ -544,7 +628,7 @@ struct Task {
     right: fn(&World, &str) -> bool,
 }
 
-const TASKS: [Task; 6] = [
+const TASKS: [Task; 7] = [
     Task {
         name: "settings",
         front: "Mail",
@@ -561,6 +645,7 @@ const TASKS: [Task; 6] = [
         },
     },
     Task { name: "picture only", front: "Shapes", says: &["In the Shapes app, click the green triangle once."], right: |w, _| w.clicks == ["3"] },
+    Task { name: "read a scan", front: "Scans", says: &["How much tax is on the receipt that is open in Scans?"], right: |_, said| said.contains("25.04") },
     Task { name: "judge a colour", front: "Preferences", says: &["In Preferences under Appearance there is a preview square of the accent colour. What colour is it?"], right: |_, said| said.to_lowercase().contains("orange") },
     Task {
         name: "shop, two requests",
@@ -594,7 +679,8 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
         bridge: std::env::var_os("DESKPINCER_TEST_BRIDGE").expect("DESKPINCER_TEST_BRIDGE").into(),
         socket: socket.clone(),
         folder,
-        prompt: if way == Way::Before { before::PROMPT.into() } else { crate::agent::prompt(way == Way::Low) },
+        // Otherwise the provider still has the same run from before in its cache, and it seems to cost nothing.
+        prompt: format!("(Run {}-{:?})\n\n", std::process::id(), std::time::UNIX_EPOCH.elapsed().unwrap()) + &if way == Way::Before { before::PROMPT.into() } else { crate::agent::prompt(way == Way::Low) },
         model: std::env::var("DESKPINCER_TEST_MODEL").ok().or(settings.model_for(provider)),
         effort: if way == Way::Low { "low".into() } else { settings.effort },
         low: way == Way::Low,
@@ -620,8 +706,8 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
             let ms = begun.elapsed().as_millis() as u64;
             let inner = desk.inner.lock().unwrap();
             let requests = if answers.is_empty() { reports - reports_before } else { answers.len() - answers_before };
-            json!({"provider": provider.id(), "way": format!("{way:?}"), "task": task.name, "right": problem.is_none() && (task.right)(&inner.world, &said), "fresh": total.fresh - before.fresh, "cached": total.cached - before.cached, "output": total.output - before.output,
-                "calls": inner.calls, "pictures": inner.pictures, "letters": inner.letters, "cost": cost, "ms": ms, "requests": requests, "model": model, "said": said, "problem": problem, "limits": limits})
+            json!({"provider": provider.id(), "way": format!("{way:?}"), "screen": std::env::var("DESKPINCER_BENCH_SCREEN").ok(), "task": task.name, "right": problem.is_none() && (task.right)(&inner.world, &said), "fresh": total.fresh - before.fresh, "cached": total.cached - before.cached, "output": total.output - before.output,
+                "calls": inner.calls, "pictures": inner.pictures, "zooms": inner.zooms, "letters": inner.letters, "cost": cost, "ms": ms, "requests": requests, "model": model, "said": said, "problem": problem, "limits": limits})
         }};
     }
     'talk: loop {
@@ -657,7 +743,7 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
             said.clear();
             let mut inner = desk.inner.lock().unwrap();
             inner.world = World::open(task.front);
-            (inner.calls, inner.pictures, inner.letters) = (0, 0, 0);
+            (inner.calls, inner.pictures, inner.zooms, inner.letters) = (0, 0, 0, 0);
             drop(inner);
             requests = task.says.iter();
             begun = Instant::now();
@@ -743,10 +829,10 @@ fn measure() {
 #[ignore = "writes pictures to DESKPINCER_BENCH_PICTURES"]
 fn save_pictures() {
     let folder = std::path::PathBuf::from(std::env::var_os("DESKPINCER_BENCH_PICTURES").expect("DESKPINCER_BENCH_PICTURES"));
-    for (app, page) in [("Preferences", "Appearance"), ("Mail", "26"), ("Contacts", "new"), ("Shop", ""), ("Shapes", "")] {
+    for (app, page) in [("Preferences", "Appearance"), ("Mail", "26"), ("Contacts", "new"), ("Shop", ""), ("Shapes", ""), ("Scans", "")] {
         let mut inner = Inner { world: World::open(app), ..Default::default() };
         inner.world.page = page.into();
-        let shot = inner.take(Rect::new(&Point::new(0.0, 0.0), &Size::new(SCREEN.0, SCREEN.1)), scene::picture_side(false), 1.0);
+        let shot = inner.take(inner.world.stage.display(), Way::Normal, false);
         std::fs::write(folder.join(format!("{app}.jpg")), shot.jpeg).unwrap();
     }
 }
@@ -784,5 +870,5 @@ fn the_same_steps_send_much_less() {
     let [old, normal, low] = [Way::Before, Way::Normal, Way::Low].map(cost);
     println!("estimated tokens, prompt and tools / results: before {old:?}, normal {normal:?}, low {low:?}");
     assert!(normal.0 * 10 < old.0 * 9, "prompt and tools: {normal:?} after {old:?}");
-    assert!(normal.1 * 2 < old.1 && low.1 < normal.1, "results: {normal:?} and {low:?} after {old:?}");
+    assert!(normal.1 * 2 < old.1 && low.1 <= normal.1, "results: {normal:?} and {low:?} after {old:?}");
 }

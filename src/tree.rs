@@ -5,7 +5,7 @@
 //! safety rules in `guard.rs` work from one vocabulary.
 
 use crate::ax::El;
-use crate::geom::{Point, Rect, Size};
+use crate::geom::{intersect, Rect};
 use std::time::{Duration, Instant};
 
 pub struct Node<E = El> {
@@ -48,14 +48,6 @@ pub struct Item<E = El> {
 pub struct Tree {
     pub items: Vec<Item>,
     pub truncated: bool,
-}
-
-fn intersect(a: Rect, b: Rect) -> Option<Rect> {
-    let x0 = a.origin.x.max(b.origin.x);
-    let y0 = a.origin.y.max(b.origin.y);
-    let x1 = (a.origin.x + a.size.width).min(b.origin.x + b.size.width);
-    let y1 = (a.origin.y + a.size.height).min(b.origin.y + b.size.height);
-    (x1 - x0 >= 2.0 && y1 - y0 >= 2.0).then(|| Rect::new(&Point::new(x0, y0), &Size::new(x1 - x0, y1 - y0)))
 }
 
 pub fn clip(s: &str, max: usize) -> String {
@@ -206,6 +198,7 @@ pub fn control_label(el: &El) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::{Point, Size};
     use std::cell::Cell;
     use std::rc::Rc;
 

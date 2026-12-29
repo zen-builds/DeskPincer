@@ -2,6 +2,7 @@
 
 mod agent;
 mod api;
+mod commands;
 mod console;
 mod control;
 mod desktop;

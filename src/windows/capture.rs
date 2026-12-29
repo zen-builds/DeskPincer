@@ -1,9 +1,10 @@
 //! Screenshots of one display. DeskPincer's own windows ask Windows to leave them out (see `ui.rs`).
 
-use crate::geom::{Point, Rect, Size};
+use crate::geom::{self, Limits, Point, Rect, Size};
 use anyhow::{bail, Result};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone)]
@@ -46,27 +47,39 @@ pub fn display(near: Point) -> Rect {
     }
 }
 
-/// Scale and size in pixels of a picture of this area.
-fn fit(area: Rect, max_scale: f64, side: f64) -> (f64, i32, i32) {
-    let scale = (side / area.size.width.max(area.size.height)).min(max_scale);
-    (scale, (area.size.width * scale).round() as i32, (area.size.height * scale).round() as i32)
+/// How much larger than usual Windows draws things on the display that holds this point.
+fn enlarged(near: Point) -> f64 {
+    let (mut x, mut y) = (96, 96);
+    let monitor = unsafe { MonitorFromPoint(POINT { x: near.x.round() as i32, y: near.y.round() as i32 }, MONITOR_DEFAULTTONEAREST) };
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    x.max(96) as f64 / 96.0
 }
 
-/// What a full screenshot of the display that contains `near` would cover, without taking one.
-pub fn measure(near: Point, side: f64) -> Result<Shot> {
-    let area = display(near);
-    let (_, width, height) = fit(area, 1.0, side);
+/// Scale and size in pixels of a picture of the display, or of `region`: a window, or a detail to `zoom` into.
+fn fit(near: Point, region: Option<Rect>, zoom: bool, limits: Limits) -> (Rect, f64, i32, i32) {
+    let area = region.unwrap_or_else(|| display(near));
+    let most = match region {
+        // The desktop is counted in real pixels here, so there is never more than one to show.
+        Some(r) if zoom => geom::closest(r.size, 1.0),
+        Some(_) => geom::SHARP / enlarged(near),
+        None => 1.0,
+    };
+    let scale = limits.scale(area.size, most);
+    (area, scale, (area.size.width * scale).round() as i32, (area.size.height * scale).round() as i32)
+}
+
+/// What a picture of the display that contains `near`, or of the window in `region`, would cover, without taking one.
+pub fn measure(near: Point, region: Option<Rect>, limits: Limits) -> Result<Shot> {
+    let (area, _, width, height) = fit(near, region, false, limits);
     if width < 1 || height < 1 {
         bail!("No display found.");
     }
     Ok(Shot { jpeg: vec![], width: width as usize, height: height as usize, area })
 }
 
-/// Captures the display that contains `near`, or only `region` of it (screen pixels).
-pub fn capture(near: Point, region: Option<Rect>, side: f64) -> Result<Shot> {
-    let area = region.unwrap_or_else(|| display(near));
-    let max_scale = if region.is_some() { 2.0 } else { 1.0 };
-    let (scale, width, height) = fit(area, max_scale, side);
+/// Captures the display that contains `near`, or only `region` of it (screen pixels): a window, or a detail to `zoom` into.
+pub fn capture(near: Point, region: Option<Rect>, limits: Limits, zoom: bool) -> Result<Shot> {
+    let (area, scale, width, height) = fit(near, region, zoom, limits);
     if width < 1 || height < 1 {
         bail!("That area is too small to capture.");
     }
@@ -142,7 +155,7 @@ mod tests {
 
     #[test]
     fn captures_the_right_size() {
-        let shot = capture(Point::new(0.0, 0.0), None, 1200.0).unwrap();
+        let shot = capture(Point::new(0.0, 0.0), None, Limits { side: 1200.0, pixels: 900_000.0 }, false).unwrap();
         assert!(shot.width.max(shot.height) <= 1200 && shot.jpeg.starts_with(&[0xFF, 0xD8]));
     }
 }

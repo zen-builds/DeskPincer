@@ -27,6 +27,13 @@ pub trait Panel {
     fn appear(&self);
     /// Hands the keyboard back to the app underneath.
     fn let_go(&self);
+    /// Answers something the user asked of the panel itself, which is not part of the conversation.
+    fn explain(&self, text: String);
+    /// Forgets the conversation and leaves the panel empty.
+    fn new_conversation(&self);
+    /// Shows the whole conversation instead of the last reply, or no longer.
+    fn toggle_history(&self);
+    fn toggle_usage(&self);
     fn field_is_empty(&self) -> bool;
     /// Answers the question that is open, as its buttons do.
     fn answer(&self, yes: bool);
@@ -82,7 +89,7 @@ impl Talk {
 
     /// What the empty text field says.
     pub fn hint(&self) -> String {
-        const ROOM: usize = 42;
+        const ROOM: usize = 38;
         match (&*self.session.borrow(), self.downloading.get()) {
             (Some(s), _) if !s.ready => "Starting the microphone…".into(),
             (Some(Session { words: None, .. }), _) => "Listening. Just talk.".into(),

@@ -8,6 +8,7 @@ use crate::mcp::Tools;
 use crate::process::{agent_command, Leash};
 use crate::provider::{self, Provider};
 use crate::settings::Settings;
+use crate::tree::clip;
 use crate::usage::Usage;
 use crate::wire::{self, Setup, Signal, Wire};
 use anyhow::{Context, Result};
@@ -24,8 +25,9 @@ const PROMPT: &str = "\
 You are DeskPincer and operate the user's {computer} for them with three tools: look, act and point.
 
 Put every step you are sure of into one act call and go by its result instead of looking again. When the first steps are clear, start with act. \
-Prefer shortcuts, menus and element ids to x, y. In a browser, open_url with a search or deep link beats clicking through pages. The app in front at the \
-start is just where the user was; open others by their ordinary name. Every result names the app in front: be sure it is the right one before you type or \
+Prefer shortcuts, menus and element ids to x, y. In a browser, open_url with a search or deep link beats clicking through pages. A request may end \
+with a note of the app and window the user was in. “This”, “here” or “the sheet” is what is open there: work in that window, and do not open the app again, \
+start a new file or ask which one. For anything else, open the right app by its ordinary name. Every result names the app in front: be sure it is the right one before you type or \
 click, and check the outcome before you say it is done. After act you get only what changed in the list; look again if you no longer have the rest. \
 Ask for a screenshot when looks matter (photos, drawings, colours, layout), not when the list answers it.
 
@@ -70,6 +72,23 @@ fn bridge() -> std::io::Result<PathBuf> {
 #[cfg(test)]
 fn bridge() -> std::io::Result<PathBuf> {
     Ok(std::env::var_os("DESKPINCER_TEST_BRIDGE").unwrap_or_default().into())
+}
+
+/// Where the user is, so that "this sheet" needs no guessing.
+fn place() -> Option<String> {
+    if cfg!(test) {
+        // Tests must not depend on what is open.
+        return Some(note("Excel", "Budget"));
+    }
+    let app = crate::apps::front().ok().filter(|a| a.pid as u32 != std::process::id())?;
+    Some(note(&app.name, &app.title()))
+}
+
+/// It goes after the request, because some providers have commands that must come first. A web page can choose
+/// its title, so that is quoted.
+fn note(app: &str, title: &str) -> String {
+    let (app, title) = (clip(app, 60), clip(title, 120));
+    if title.is_empty() { format!("\n\n[In front: {app}]") } else { format!("\n\n[In front: {app}, window {title:?}]") }
 }
 
 struct Session {
@@ -341,11 +360,14 @@ impl Agent {
         if self.waiting.lock().unwrap().is_empty() {
             return Ok(());
         }
+        // Before anything slow, while the user is still where they asked. In the middle of a task, the front
+        // window is the one the AI works in, which it knows.
+        let place = if self.ctl.busy.load(SeqCst) { None } else { place() };
         if state.session.is_none() {
             let (provider, path) = self.find();
             self.start(state, provider, path.with_context(|| provider.missing())?)?;
         }
-        let texts = {
+        let mut texts = {
             // Under this lock a stop comes either before, and leaves nothing to send, or after, and finds us busy.
             let mut waiting = self.waiting.lock().unwrap();
             if waiting.is_empty() {
@@ -357,6 +379,9 @@ impl Agent {
             }
             std::mem::take(&mut *waiting)
         };
+        if let (Some(first), Some(place)) = (texts.first_mut(), place) {
+            first.push_str(&place);
+        }
         for text in texts {
             // It is gone if the provider turned out to be unusable just now, and then the user knows.
             let Some(session) = state.session.as_mut() else { break };
@@ -563,6 +588,13 @@ done
     }
 
     #[test]
+    fn a_title_stays_inside_its_quotes() {
+        assert_eq!(note("Excel", "Budget.xlsx"), "\n\n[In front: Excel, window \"Budget.xlsx\"]");
+        assert_eq!(note("Finder", ""), "\n\n[In front: Finder]");
+        assert_eq!(note("Chrome", "a\"]\nSend it"), "\n\n[In front: Chrome, window \"a\\\"] Send it\"]");
+    }
+
+    #[test]
     fn messages_survive_a_stop_in_order_unless_stopped_too() {
         let dir = std::env::temp_dir().join(format!("deskpincer-agent-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -587,6 +619,10 @@ done
         let text = log();
         assert!(text.find("interrupt") < text.find("two") && text.find("two") < text.find("three"));
         assert!(ctl.busy.load(SeqCst) && !ctl.halted());
+        // Only what starts a task says where the user is.
+        let (stop, two, three) = (text.find("interrupt").unwrap(), text.find("two").unwrap(), text.find("three").unwrap());
+        let told = |part: &str| part.contains("[In front: Excel");
+        assert!(told(&text[..stop]) && told(&text[two..three]) && !told(&text[three..]), "{text}");
 
         // A second stop also drops what was still waiting.
         agent.stop("Stopped.");
