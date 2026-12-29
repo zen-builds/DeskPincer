@@ -235,6 +235,13 @@ impl El {
         cur
     }
 
+    /// The window of an editor like the one in Windows 11's Notepad, which garbles quick typing.
+    pub fn rich_editor(&self) -> Option<HWND> {
+        let class = unsafe { self.0.CurrentClassName() }.ok()?;
+        let hwnd = unsafe { self.0.CurrentNativeWindowHandle() }.ok()?;
+        (class == "RichEditD2DPT" && !hwnd.is_invalid()).then_some(hwnd)
+    }
+
     /// Selects a field's whole text, for apps where Control-A is not wired up.
     pub fn select_all(&self) {
         unsafe {
