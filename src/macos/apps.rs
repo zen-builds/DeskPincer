@@ -2,6 +2,7 @@
 
 use super::ax::{self, El};
 use anyhow::{anyhow, bail, Result};
+use crate::geom::center;
 use core_graphics::geometry::{CGPoint, CGRect};
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use std::process::Command;
@@ -29,8 +30,31 @@ impl App {
         app.el("AXFocusedWindow").or_else(|| app.el("AXMainWindow")).or_else(|| app.els("AXWindows").into_iter().next())
     }
 
+    pub fn title(&self) -> String {
+        self.window().and_then(|w| w.title()).unwrap_or_default()
+    }
+
     /// Open menus and lists that are not part of the window. macOS reports them inside it.
     pub fn popups(&self) -> Vec<El> {
+        vec![]
+    }
+
+    /// Where menus, panels and dialogs are that lie over the app's window, also those another process shows for it.
+    pub fn over(&self, window: CGRect) -> Vec<CGRect> {
+        let near = |a: f64, b: f64| (a - b).abs() < 3.0;
+        let mut found = vec![];
+        for w in windows() {
+            let (a, b) = (w.bounds, window);
+            if w.pid == self.pid && w.layer == 0 && near(a.origin.x, b.origin.x) && near(a.origin.y, b.origin.y) && near(a.size.width, b.size.width) && near(a.size.height, b.size.height) {
+                return found;
+            }
+            // 24 and 25 are the menu bar and the icons in it, 101 an open menu.
+            let own = w.pid == self.pid && (0..=101).contains(&w.layer) && !(24..=25).contains(&w.layer);
+            if own || ((0..20).contains(&w.layer) && window.contains(&center(w.bounds))) {
+                found.push(w.bounds);
+            }
+        }
+        // It is not in the list, so there is no telling what is above it.
         vec![]
     }
 
@@ -104,14 +128,21 @@ pub fn open_url(url: &str) -> Result<()> {
     Ok(())
 }
 
-/// The process whose window is on top at this point, from the window server's own list.
-fn window_owner(p: CGPoint) -> Option<i32> {
+struct Shown {
+    pid: i32,
+    layer: i64,
+    bounds: CGRect,
+}
+
+/// The visible windows of other programs from front to back, from the window server's own list.
+fn windows() -> Vec<Shown> {
     use core_foundation::base::{CFType, TCFType};
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::number::CFNumber;
     use core_foundation::string::CFString;
     use core_graphics::window::*;
-    let list = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)?;
+    let Some(list) = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) else { return vec![] };
+    let mut found = vec![];
     let me = std::process::id() as i32;
     for raw in list.iter() {
         let info: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(*raw as _) };
@@ -126,13 +157,17 @@ fn window_owner(p: CGPoint) -> Option<i32> {
         let key = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
         let Some(bounds) = info.find(&key).and_then(|v| v.downcast::<CFDictionary>()) else { continue };
         let Some(r) = CGRect::from_dict_representation(&bounds) else { continue };
+        let layer = unsafe { number(kCGWindowLayer) }.unwrap_or(0.0) as i64;
         // The Dock always keeps an invisible window over the whole display.
-        if unsafe { number(kCGWindowLayer) } == Some(20.0) && r.size.height > 400.0 && r.size.width > 400.0 {
+        if layer == 20 && r.size.height > 400.0 && r.size.width > 400.0 {
             continue;
         }
-        if r.contains(&p) {
-            return Some(pid as i32);
-        }
+        found.push(Shown { pid: pid as i32, layer, bounds: r });
     }
-    None
+    found
+}
+
+/// The process whose window is on top at this point.
+fn window_owner(p: CGPoint) -> Option<i32> {
+    windows().into_iter().find(|w| w.bounds.contains(&p)).map(|w| w.pid)
 }

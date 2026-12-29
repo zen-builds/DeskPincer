@@ -3,6 +3,7 @@
 
 use super::permissions::{self, Access, Pane, PANES};
 use crate::agent::Agent;
+use crate::commands;
 use crate::console::{self, Console};
 use crate::control::{Control, Event, Mark};
 use crate::history::{Entry, History, NOTHING_YET};
@@ -30,6 +31,8 @@ const WIDTH: f64 = 460.0;
 const PAD: f64 = 16.0;
 /// Height of the input row with one line of text in it.
 const ROW: f64 = 50.0;
+/// Width of the buttons next to the text field.
+const BESIDE: f64 = 100.0;
 /// The usage line under it.
 const FOOT: f64 = 24.0;
 const LINE: f64 = 24.0;
@@ -254,8 +257,11 @@ define_class!(
         }
         #[unsafe(method(newChat:))]
         fn new_chat(&self, _: &AnyObject) {
-            self.ivars().agent.reset();
-            UI.with(|ui| if let Some(ui) = ui.get() { ui.show() });
+            UI.with(|ui| {
+                let Some(ui) = ui.get() else { return };
+                ui.new_conversation();
+                ui.show();
+            });
         }
         #[unsafe(method(pickModel:))]
         fn pick_model(&self, item: &NSMenuItem) {
@@ -361,6 +367,7 @@ pub struct Ui {
     input: Retained<NSTextField>,
     mic: Retained<NSButton>,
     arrow: Retained<NSButton>,
+    new_chat: Retained<NSButton>,
     history: RefCell<History>,
     /// The panel shows the whole conversation instead of the last reply.
     expanded: Cell<bool>,
@@ -473,6 +480,32 @@ impl talk::Panel for Ui {
     fn let_go(&self) {
         release_keyboard(&self.panel);
         self.ctl.panel_has_keyboard.store(self.panel.isKeyWindow(), SeqCst);
+    }
+
+    fn explain(&self, text: String) {
+        self.needs.borrow_mut().clear();
+        self.explaining.set(false);
+        self.expanded.set(false);
+        self.view.borrow_mut().reply = text;
+        self.panel.orderFrontRegardless();
+        self.layout();
+    }
+
+    fn new_conversation(&self) {
+        self.expanded.set(false);
+        self.controller.ivars().agent.reset();
+    }
+
+    fn toggle_history(&self) {
+        self.explaining.set(false);
+        self.expanded.set(!self.expanded.get());
+        self.layout();
+    }
+
+    fn toggle_usage(&self) {
+        self.expanded.set(false);
+        self.explaining.set(!self.explaining.get());
+        self.layout();
     }
 
     fn field_is_empty(&self) -> bool {
@@ -742,9 +775,16 @@ impl Ui {
         arrow.setBordered(false);
         arrow.setImagePosition(NSCellImagePosition::ImageOnly);
         arrow.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        let new_chat = button("", sel!(newChat:));
+        new_chat.setBordered(false);
+        new_chat.setImagePosition(NSCellImagePosition::ImageOnly);
+        new_chat.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        let tip = ns_string!("New conversation");
+        new_chat.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(ns_string!("square.and.pencil"), Some(tip)).as_deref());
+        new_chat.setToolTip(Some(tip));
 
-        let parts: [&NSView; 15] =
-            [&scroll, &spinner, &status, &stop, &question, &allow, &allow_all, &deny, &warning, &warning_off, &line, &input, &mic, &arrow, &usage];
+        let parts: [&NSView; 16] =
+            [&scroll, &spinner, &status, &stop, &question, &allow, &allow_all, &deny, &warning, &warning_off, &line, &input, &new_chat, &mic, &arrow, &usage];
         for v in parts {
             body.addSubview(v);
         }
@@ -874,7 +914,7 @@ impl Ui {
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
 
         let ui = Ui {
-            mtm, console: Console::default(), ctl: ctl.clone(), panel, body, scroll, reply, spinner, status, stop, question, allow, allow_all, deny, warning, warning_off, panes, usage, ruler, line, input, mic, arrow, voices, overlay, border, ring, marks,
+            mtm, console: Console::default(), ctl: ctl.clone(), panel, body, scroll, reply, spinner, status, stop, question, allow, allow_all, deny, warning, warning_off, panes, usage, ruler, line, input, mic, arrow, new_chat, voices, overlay, border, ring, marks,
             account, model_menu, provider_menu, installed: RefCell::default(), status_item, menu, controller,
             talk: Talk::new(agent, ctl.clone(), settings.clone()),
             needs: RefCell::default(), spent: RefCell::default(), explaining: Cell::new(false),
@@ -935,6 +975,12 @@ impl Ui {
 
     fn send_input(&self) {
         let text = self.input.stringValue().to_string();
+        if let Some(command) = commands::parse(&text) {
+            // The keyboard stays here, for the request that comes next.
+            self.input.setStringValue(ns_string!(""));
+            self.layout();
+            return commands::run(self, command);
+        }
         if text.trim().is_empty() || !self.permitted() {
             return;
         }
@@ -1023,12 +1069,6 @@ impl Ui {
         self.layout();
     }
 
-    fn toggle_usage(&self) {
-        self.expanded.set(false);
-        self.explaining.set(!self.explaining.get());
-        self.layout();
-    }
-
     fn handle(&self, e: Event) {
         self.history.borrow_mut().record(&e);
         if matches!(e, Event::Working(_) | Event::Reply(_) | Event::Stopped(_) | Event::Problem(_)) {
@@ -1101,15 +1141,13 @@ impl Ui {
         self.show_control(working);
     }
 
-    fn toggle_history(&self) {
-        self.explaining.set(false);
-        self.expanded.set(!self.expanded.get());
-        self.layout();
-    }
-
-    /// Fills the text view with the last reply or the whole conversation. Returns whether there is anything to show.
+    /// Fills the text view with the last reply, the whole conversation or the commands that fit. Returns whether there is anything to show.
     fn write(&self) -> bool {
-        let entries = if self.expanded.get() {
+        let hints = commands::hints(&self.input.stringValue().to_string());
+        let all = self.expanded.get() && hints.is_none();
+        let entries = if let Some(hints) = hints {
+            vec![Entry::Reply(hints)]
+        } else if all {
             let kept = self.history.borrow().entries().to_vec();
             if kept.is_empty() { vec![Entry::Note(NOTHING_YET.into())] } else { kept }
         } else {
@@ -1118,7 +1156,7 @@ impl Ui {
         };
         let any = !entries.is_empty();
         // The faint colour is worked out for light or dark, so a change of that counts too.
-        let now = (self.expanded.get(), entries, self.panel.effectiveAppearance().name().to_string());
+        let now = (all, entries, self.panel.effectiveAppearance().name().to_string());
         let faint = |alpha| NSColor::labelColor().colorWithAlphaComponent(alpha);
         if *self.written.borrow() == now {
             return any;
@@ -1188,11 +1226,12 @@ impl Ui {
         let any = self.write();
         let view = self.view.borrow();
         let inner = WIDTH - 2.0 * PAD;
-        let typed = self.typed_height(inner - 68.0);
+        let typed = self.typed_height(inner - BESIDE);
         let row = FOOT + ROW - LINE + typed;
         self.usage.setTitle(&NSString::from_str(&self.spent.borrow().line()));
         self.usage.setFrame(rect(PAD, 6.0, inner, 16.0));
-        self.input.setFrame(rect(PAD, FOOT + (ROW - LINE) / 2.0, inner - 68.0, typed));
+        self.input.setFrame(rect(PAD, FOOT + (ROW - LINE) / 2.0, inner - BESIDE, typed));
+        self.new_chat.setFrame(rect(WIDTH - PAD - 90.0, FOOT + (ROW - 28.0) / 2.0, 28.0, 28.0));
         self.mic.setFrame(rect(WIDTH - PAD - 58.0, FOOT + (ROW - 28.0) / 2.0, 28.0, 28.0));
         self.arrow.setFrame(rect(WIDTH - PAD - 26.0, FOOT + (ROW - 28.0) / 2.0, 28.0, 28.0));
         let (symbol, tip) = if open { ("chevron.down", "Hide the conversation") } else { ("chevron.up", "Show the conversation so far") };

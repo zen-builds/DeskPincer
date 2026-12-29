@@ -4,7 +4,7 @@ use crate::apps::{self, App};
 use crate::ax::El;
 use crate::capture::{self, Shot};
 use crate::control::{Control, Event, Mark};
-use crate::geom::{Point, Rect, Size};
+use crate::geom::{self, center, Point, Rect, Size};
 use crate::guard::{self, Target, Verdict};
 use crate::input::{self, Mods};
 use crate::mcp::Tools;
@@ -31,14 +31,80 @@ fn patience(left: Option<Duration>) -> Option<Duration> {
     left.map_or(Some(PATIENCE), |l| (l >= FAIR).then_some(l.min(PATIENCE)))
 }
 
+/// What x and y refer to: the last screenshot that was sent, as long as it still fits what is there.
+#[derive(Default)]
+struct Sight {
+    shot: Option<Shot>,
+    /// The front window when that was taken. None if it shows the whole display, which does not move.
+    window: Option<Rect>,
+    /// The model has the picture, and not only positions in the list.
+    sent: bool,
+    lost: bool,
+}
+
+impl Sight {
+    /// Takes in what there is to see `now`, which goes to the model if it is a `picture`. `window` is None if
+    /// `now` is the whole display. Returns the shot that positions in the list have to refer to.
+    fn update(&mut self, now: Shot, window: Option<Rect>, front: Option<Rect>, picture: bool) -> &Shot {
+        let keep = !picture && self.sent && match (&mut self.shot, self.window, front) {
+            (Some(old), None, _) => old.area.contains(&center(now.area)),
+            (Some(old), Some(then), Some(front)) => {
+                let same = (then.size.width - front.size.width).abs() < 2.0 && (then.size.height - front.size.height).abs() < 2.0;
+                if same {
+                    // It was only moved, and the picture moves with it.
+                    old.area.origin.x += front.origin.x - then.origin.x;
+                    old.area.origin.y += front.origin.y - then.origin.y;
+                    self.window = Some(front);
+                }
+                same
+            }
+            _ => false,
+        };
+        self.lost = !picture && self.sent && !keep;
+        if self.lost {
+            // Kept, because the window may come back, such as after a dialog.
+            return self.shot.as_ref().unwrap();
+        }
+        if !keep {
+            (self.shot, self.window, self.sent) = (Some(now), window, picture);
+        }
+        self.shot.as_ref().unwrap()
+    }
+
+    fn shot(&self) -> Result<&Shot> {
+        if self.lost {
+            bail!("The window moved or changed size since the last screenshot. Use an element id, or look with screenshot: true.");
+        }
+        self.shot.as_ref().ok_or_else(|| anyhow!("Look at the screen first."))
+    }
+
+    fn locate(&self, x: f64, y: f64) -> Result<Point> {
+        let shot = self.shot()?;
+        if !shot.contains(x, y) {
+            bail!("({x}, {y}) is outside the {}x{} screenshot.", shot.width, shot.height);
+        }
+        Ok(shot.to_screen(x, y))
+    }
+
+    /// The part of the desktop to enlarge.
+    fn zoom(&self, [x, y, w, h]: [f64; 4]) -> Result<Rect> {
+        let shot = self.shot()?;
+        if !shot.contains(x, y) || w < 4.0 || h < 4.0 {
+            bail!("That area is outside the screenshot.");
+        }
+        let a = shot.to_screen(x, y);
+        let b = shot.to_screen((x + w).min(shot.width as f64), (y + h).min(shot.height as f64));
+        Ok(Rect::new(&a, &Size::new(b.x - a.x, b.y - a.y)))
+    }
+}
+
 #[derive(Default)]
 struct Seen {
     memory: Memory,
     /// The run of the last call.
     run: u64,
     elements: HashMap<u32, El>,
-    /// The last full screenshot, which x and y refer to.
-    shot: Option<Shot>,
+    sight: Sight,
 }
 
 pub struct Desktop {
@@ -131,6 +197,8 @@ struct LookArgs {
     screenshot: Option<bool>,
     zoom: Option<[f64; 4]>,
     #[serde(default)]
+    display: bool,
+    #[serde(default)]
     all: bool,
 }
 
@@ -152,7 +220,7 @@ pub fn tool_list() -> Value {
     let action = json!({
         "do": {"type": "string", "enum": ["click", "hover", "fill", "type", "key", "scroll", "drag", "menu", "open_app", "open_url", "wait", "wait_for"]},
         "element": {"type": "integer", "description": "Id from the list. Prefer it to x, y"},
-        "x": {"type": "number", "description": "Pixel in the latest full screenshot"},
+        "x": {"type": "number", "description": "Pixel in the latest screenshot that is not a zoom"},
         "y": {"type": "number"},
         "right": {"description": "click: true for right-click. scroll: lines"},
         "count": {"type": "integer", "description": "click: 2 for a double-click"},
@@ -171,10 +239,11 @@ pub fn tool_list() -> Value {
     json!([
         {
             "name": "look",
-            "description": "List the front window's controls and text, with a screenshot.",
+            "description": "List the front window's controls and text.",
             "inputSchema": {"type": "object", "properties": {
-                "screenshot": {"type": "boolean", "description": "false if the list is enough"},
-                "zoom": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Enlarge only [x, y, width, height] of the latest full screenshot"},
+                "screenshot": {"type": "boolean", "description": "true to see the window too. Default: only if the list says too little"},
+                "zoom": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Enlarge only [x, y, width, height] of the latest screenshot"},
+                "display": {"type": "boolean", "description": "true for a screenshot of the whole display, not only the front window"},
                 "all": {"type": "boolean", "description": "true if the list was cut short"}
             }},
             "annotations": {"readOnlyHint": true}
@@ -202,16 +271,14 @@ pub fn tool_list() -> Value {
     ])
 }
 
+const ZOOMED: &str = "Zoomed in. Click positions still refer to the screenshot before.";
+
 fn text(t: impl Into<String>) -> Value {
     json!({"type": "text", "text": t.into()})
 }
 
 fn picture_of(shot: &Shot) -> Value {
     json!({"type": "image", "mimeType": "image/jpeg", "data": base64::engine::general_purpose::STANDARD.encode(&shot.jpeg)})
-}
-
-fn center(r: Rect) -> Point {
-    Point::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0)
 }
 
 fn target(app: &App, el: Option<&El>) -> Target {
@@ -254,30 +321,29 @@ impl Desktop {
 
     fn look(&self, seen: &mut Seen, args: LookArgs) -> Result<Vec<Value>> {
         self.ctl.emit(Event::Working("Looking at the screen".into()));
-        if let Some([x, y, w, h]) = args.zoom {
-            let shot = seen.shot.as_ref().ok_or_else(|| anyhow!("Look at the whole screen first."))?;
-            if !shot.contains(x, y) || w < 4.0 || h < 4.0 {
-                bail!("That area is outside the screenshot.");
-            }
-            let a = shot.to_screen(x, y);
-            let b = shot.to_screen((x + w).min(shot.width as f64), (y + h).min(shot.height as f64));
-            let area = Rect::new(&a, &Size::new(b.x - a.x, b.y - a.y));
-            let zoomed = capture::capture(center(area), Some(area), scene::picture_side(false))?;
-            return Ok(vec![text("Zoomed in. Click positions still refer to the full screenshot."), picture_of(&zoomed)]);
+        if let Some(zoom) = args.zoom {
+            let area = seen.sight.zoom(zoom)?;
+            let zoomed = capture::capture(center(area), Some(area), scene::picture(false), true)?;
+            return Ok(vec![text(ZOOMED), picture_of(&zoomed)]);
         }
-        // To save tokens, a look also starts with the list alone if that says enough.
-        let picture = args.screenshot.or(if self.ctl.low_tokens.load(SeqCst) { None } else { Some(true) });
-        self.observe(seen, picture, false, args.all)
+        self.observe(seen, args.screenshot.or(args.display.then_some(true)), args.display, false, args.all)
     }
 
-    /// `picture`: whether to take a screenshot. None leaves that to what the list says.
-    fn observe(&self, seen: &mut Seen, picture: Option<bool>, changes: bool, all: bool) -> Result<Vec<Value>> {
+    /// `picture`: whether to take a screenshot. None leaves that to what the list says. `display`: of
+    /// everything, not only the front window.
+    fn observe(&self, seen: &mut Seen, picture: Option<bool>, display: bool, changes: bool, all: bool) -> Result<Vec<Value>> {
         let low = self.ctl.low_tokens.load(SeqCst);
-        let side = scene::picture_side(low);
+        let limits = scene::picture(low);
         let app = apps::front()?;
         app.wake();
         let window = app.window();
-        let place = window.as_ref().and_then(|w| w.frame()).map(center).unwrap_or_else(input::pointer);
+        let front = window.as_ref().and_then(|w| w.frame());
+        let place = front.map(center).unwrap_or_else(input::pointer);
+        // On a large display the window is often a small part of it, and the rest costs tokens and legibility.
+        let view = match front.filter(|_| !display) {
+            Some(f) => geom::view(capture::measure(place, None, limits)?.area, front, &app.over(f)),
+            None => None,
+        };
 
         // An open menu is on top of the window, so it comes first.
         let tree_of: Vec<El> = app.popups().into_iter().chain(window.clone()).collect();
@@ -292,30 +358,35 @@ impl Desktop {
             Tree { items, truncated }
         });
         // Positions use a screenshot's scale even when no picture is taken.
-        let mut shot = if picture == Some(true) { capture::capture(place, None, side) } else { capture::measure(place, side) };
+        let mut shot = if picture == Some(true) { capture::capture(place, view, limits, false) } else { capture::measure(place, view, limits) };
         let tree = reader.join().unwrap_or(Tree { items: vec![], truncated: false });
         let title = window.and_then(|w| w.title()).unwrap_or_default();
-        let (mut lines, mut elements) = (vec![], vec![]);
-        if let Ok(shot) = &shot {
-            for item in tree.items {
-                lines.push(Line { at: shot.to_image(center(item.frame)), key: item.key, text: item.text, control: item.control, named: item.named });
-                elements.push(item.el);
-            }
+        let corner = front.map_or(Point::new(0.0, 0.0), |f| f.origin);
+        let (mut lines, mut elements, mut middles) = (vec![], vec![], vec![]);
+        for item in tree.items {
+            let middle = center(item.frame);
+            let spot = ((middle.x - corner.x).round() as i64, (middle.y - corner.y).round() as i64);
+            lines.push(Line { at: (0, 0), spot, key: item.key, text: item.text, control: item.control, named: item.named });
+            elements.push(item.el);
+            middles.push(middle);
         }
-        let mut scene = Scene { app: app.name.clone(), title, size: (0, 0), lines, truncated: tree.truncated };
+        let mut scene = Scene { app: app.name.clone(), title, size: (0, 0), moved: false, lines, truncated: tree.truncated };
         let picture = picture.unwrap_or_else(|| scene.needs_picture());
         if picture && shot.as_ref().is_ok_and(|s| s.jpeg.is_empty()) {
-            shot = capture::capture(place, None, side);
+            shot = capture::capture(place, view, limits, false);
         }
-        let shot = shot?;
-        scene.size = (shot.width, shot.height);
+        let mut shot = shot?;
+        let image = picture.then(|| picture_of(&shot));
+        shot.jpeg = vec![];
+        let was_lost = seen.sight.lost;
+        let base = seen.sight.update(shot, view.and(front), front, picture);
+        scene.size = (base.width, base.height);
+        scene.lines.iter_mut().zip(middles).for_each(|(l, m)| l.at = base.to_image(m));
+        scene.moved = seen.sight.lost && !was_lost;
         let (told, ids) = seen.memory.tell(&scene, changes, all, low, picture);
         seen.elements = ids.into_iter().zip(elements).filter_map(|(id, el)| Some((id?, el))).collect();
         let mut content = vec![text(told)];
-        if picture {
-            content.push(picture_of(&shot));
-        }
-        seen.shot = Some(shot);
+        content.extend(image);
         Ok(content)
     }
 
@@ -326,11 +397,7 @@ impl Desktop {
             return Ok(center(frame));
         }
         let (Some(x), Some(y)) = (at.x, at.y) else { bail!("Give an element id, or x and y.") };
-        let shot = seen.shot.as_ref().ok_or_else(|| anyhow!("Look at the screen first."))?;
-        if !shot.contains(x, y) {
-            bail!("({x}, {y}) is outside the {}x{} screenshot.", shot.width, shot.height);
-        }
-        Ok(shot.to_screen(x, y))
+        seen.sight.locate(x, y)
     }
 
     fn start_clock(&self, begun: Instant) {
@@ -451,7 +518,8 @@ impl Desktop {
         let mut content = vec![text(failure.unwrap_or_else(|| format!("Done: {total} of {total} steps.")))];
         // What went wrong may only be visible.
         let picture = args.screenshot.or(if failed && !self.ctl.low_tokens.load(SeqCst) { Some(true) } else { None });
-        content.extend(self.observe(seen, picture, true, false)?);
+        // What got in the way may be outside the window.
+        content.extend(self.observe(seen, picture, failed && args.screenshot.is_none(), true, false)?);
         Ok(content)
     }
 
@@ -540,7 +608,7 @@ impl Desktop {
             }
             Action::Scroll { at, down, right } => {
                 let p = if at.element.is_none() && at.x.is_none() {
-                    let shot = seen.shot.as_ref().ok_or_else(|| anyhow!("Look at the screen first."))?;
+                    let shot = seen.sight.shot.as_ref().ok_or_else(|| anyhow!("Look at the screen first."))?;
                     apps::front()?.window().and_then(|w| w.frame()).map(center).unwrap_or(center(shot.area))
                 } else {
                     self.locate(seen, *at)?
@@ -712,6 +780,39 @@ mod tests {
         }
         // A zero-duration wait cannot bypass the time needed for the screen to render.
         assert_eq!(Action::Wait { ms: 0 }.settle_delay(true), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn positions_follow_the_window_or_are_refused() {
+        let rect = |x, y, w, h| Rect::new(&Point::new(x, y), &Size::new(w, h));
+        let of = |area: Rect| Shot { jpeg: vec![], width: area.size.width as usize, height: area.size.height as usize, area };
+        let place = |s: &Sight| s.locate(10.0, 20.0).map(|p| (p.x, p.y)).unwrap();
+        let mut s = Sight::default();
+        assert!(s.locate(1.0, 1.0).is_err());
+        let first = rect(100.0, 100.0, 800.0, 600.0);
+        s.update(of(first), Some(first), Some(first), true);
+        assert_eq!(place(&s), (110.0, 120.0));
+        // Moved: the picture still shows where things are in the window. A menu over it changes nothing.
+        let moved = rect(300.0, 150.0, 800.0, 600.0);
+        s.update(of(rect(300.0, 150.0, 900.0, 700.0)), Some(moved), Some(moved), false);
+        assert_eq!(place(&s), (310.0, 170.0));
+        // A dialog comes to the front, and goes again.
+        let dialog = rect(400.0, 300.0, 640.0, 480.0);
+        s.update(of(dialog), Some(dialog), Some(dialog), false);
+        assert!(s.locate(10.0, 20.0).unwrap_err().to_string().contains("moved") && s.zoom([0.0, 0.0, 50.0, 50.0]).is_err());
+        s.update(of(moved), Some(moved), Some(moved), false);
+        assert_eq!(place(&s), (310.0, 170.0));
+        s.update(of(dialog), Some(dialog), Some(dialog), true);
+        let z = s.zoom([600.0, 0.0, 100.0, 50.0]).unwrap();
+        assert_eq!((z.origin.x, z.origin.y, z.size.width, z.size.height), (1000.0, 300.0, 40.0, 50.0));
+        // The whole display stays where it is, whatever the windows do.
+        s.update(of(rect(0.0, 0.0, 1920.0, 1080.0)), None, Some(dialog), true);
+        s.update(of(first), Some(first), Some(first), false);
+        assert_eq!(place(&s), (10.0, 20.0));
+        // But the window may be on another one.
+        let away = rect(2000.0, 0.0, 800.0, 600.0);
+        s.update(of(away), Some(away), Some(away), false);
+        assert!(s.locate(10.0, 20.0).is_err());
     }
 
     #[test]

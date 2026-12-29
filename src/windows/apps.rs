@@ -2,7 +2,7 @@
 
 use super::ax::{self, El};
 use super::input;
-use crate::geom::{Point, Rect, Size};
+use crate::geom::{center, Point, Rect, Size};
 use anyhow::{anyhow, bail, Result};
 use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
 use std::sync::OnceLock;
@@ -185,6 +185,25 @@ impl App {
 
     pub fn window(&self) -> Option<El> {
         El::window(self.hwnd())
+    }
+
+    /// Asks Windows and not the app, which may be busy.
+    pub fn title(&self) -> String {
+        title_of(self.hwnd())
+    }
+
+    /// Where menus and dialogs are that lie over the app's window, also those of other programs in the middle of it.
+    pub fn over(&self, window: Rect) -> Vec<Rect> {
+        let mut above = true;
+        let (owner, me) = (pid_of(self.hwnd()), std::process::id());
+        let found = windows_where(|h| {
+            above &= h != self.hwnd();
+            above && pid_of(h) != me && shown(h) && !ex_style(h).contains(WS_EX_TRANSPARENT) && {
+                let b = bounds(h);
+                b.size.width > 8.0 && b.size.height > 8.0 && (pid_of(h) == owner || window.contains(&center(b)))
+            }
+        });
+        found.into_iter().map(bounds).collect()
     }
 
     /// Open menus and lists, which Windows treats as windows of their own.
@@ -402,6 +421,13 @@ fn arrived(was_in_front: bool, was_open: bool, right_app: bool, right_title: boo
     right_app || (!was_in_front && (right_title || !was_open))
 }
 
+/// Whether a program is the one the Start menu lists as `title`, in lowercase. Office leaves its maker out
+/// there: "Excel" calls itself "Microsoft Excel". Only whole names count, or another program would be opened.
+fn goes_by(title: &str, name: &str, bundle: &str) -> bool {
+    let name = name.to_lowercase();
+    name == title || name.strip_prefix("microsoft ") == Some(title) || bundle.strip_suffix(".exe") == Some(title)
+}
+
 fn is_app(hwnd: HWND, name: &str) -> bool {
     let app = App::of(hwnd);
     let stem = app.bundle.trim_end_matches(".exe").to_string();
@@ -422,7 +448,10 @@ pub fn open_app(name: &str) -> Result<Opening> {
     let main: Vec<HWND> = windows_where(|h| is_main(h) && pid_of(h) != me);
     // Go back to a window that is already open, as macOS does, instead of starting a second copy.
     let minimised = windows_where(|h| unsafe { IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() } && !title_of(h).is_empty() && pid_of(h) != me);
-    let open = main.iter().chain(&minimised).find(|h| App::of(**h).name.to_lowercase() == lower);
+    let open = main.iter().chain(&minimised).find(|h| {
+        let app = App::of(**h);
+        goes_by(&lower, &app.name, &app.bundle)
+    });
     if !open.is_some_and(|h| activate(*h)) {
         with_shell(move || shell_open(&format!("shell:AppsFolder\\{id}")))?;
     }
@@ -453,6 +482,18 @@ mod tests {
         assert_eq!(got(""), None);
         // Never a path or command line, only what the Start menu lists.
         assert_eq!(got("C:\\Windows\\System32\\cmd.exe"), None);
+    }
+
+    #[test]
+    fn open_programs_are_found_by_their_start_menu_name() {
+        assert!(goes_by("excel", "Microsoft Excel", "excel.exe"));
+        assert!(goes_by("word", "Microsoft Word", "winword.exe"));
+        assert!(goes_by("powerpoint", "Microsoft PowerPoint", "powerpnt.exe"));
+        assert!(goes_by("google chrome", "Google Chrome", "chrome.exe"));
+        assert!(goes_by("obsidian", "Some description", "obsidian.exe"));
+        assert!(!goes_by("word", "Microsoft WordPad", "wordpad.exe"));
+        assert!(!goes_by("visual studio", "Microsoft Visual Studio Code", "code.exe"));
+        assert!(!goes_by("excel", "Microsoft Edge", "msedge.exe"));
     }
 
     #[test]

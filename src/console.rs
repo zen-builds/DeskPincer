@@ -5,6 +5,7 @@
 //! Everything here runs on the UI's thread.
 
 use crate::api::{self, Trouble};
+use crate::commands;
 use crate::control::Event;
 use crate::history::Entry;
 use crate::markdown::{self, Kind};
@@ -51,6 +52,18 @@ impl Console {
 
     pub fn window(&self) -> Option<&Window> {
         self.window.get()
+    }
+
+    /// ID and title of each model, and the one in use.
+    pub fn models(&self) -> (Vec<(String, String)>, String) {
+        let s = self.shown.borrow();
+        (s.models.clone(), s.model.clone())
+    }
+
+    /// Each provider and whether it is ready to use, and the one in use.
+    pub fn providers(&self) -> (Vec<(Provider, bool)>, Option<Provider>) {
+        let s = self.shown.borrow();
+        (s.providers.clone(), s.current)
     }
 
     /// Keeps what the page shows. Called with every event.
@@ -215,14 +228,20 @@ fn obey(ui: &Ui, message: &str) {
         "quit" => return ui.quit(),
         "seen" => console.shown.borrow_mut().notice = None,
         "send" if !value.trim().is_empty() => {
-            // The AI needs the screen, and the small panel shows how it goes.
-            hide(ui);
-            ui.appear();
-            ui.let_go();
-            return ui.send(value.trim().into());
+            let command = commands::parse(value);
+            if !command.as_ref().is_some_and(commands::stays) {
+                // The AI needs the screen, and the small panel shows how it goes.
+                hide(ui);
+                ui.appear();
+                ui.let_go();
+            }
+            return match command {
+                Some(c) => commands::run(ui, c),
+                None => ui.send(value.trim().into()),
+            };
         }
         "stop" => talk.agent.stop("Stopped."),
-        "new" => talk.agent.reset(),
+        "new" => ui.new_conversation(),
         "microphone" => {
             hide(ui);
             talk::press(ui);

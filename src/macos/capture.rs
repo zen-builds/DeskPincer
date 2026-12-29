@@ -1,5 +1,6 @@
 //! Screenshots through ScreenCaptureKit, always leaving out DeskPincer's own windows.
 
+use crate::geom::{self, Limits};
 use anyhow::{anyhow, bail, Result};
 use block2::RcBlock;
 use core_graphics::display::CGDisplay;
@@ -78,23 +79,27 @@ fn describe(error: *mut NSError) -> String {
     unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "unknown error".into())
 }
 
-/// Size in pixels of a picture of this area whose longest side is at most `side`.
-fn fit(area: CGRect, max_scale: f64, side: f64) -> (usize, usize) {
-    let scale = (side / area.size.width.max(area.size.height)).min(max_scale);
+/// Size in pixels of a picture of this area.
+fn fit(area: CGRect, most: f64, limits: Limits) -> (usize, usize) {
+    let scale = limits.scale(area.size, most);
     ((area.size.width * scale).round() as usize, (area.size.height * scale).round() as usize)
 }
 
-/// What a full screenshot of the display that contains `near` would cover, without taking one.
-pub fn measure(near: CGPoint, side: f64) -> Result<Shot> {
+/// What a picture of the display that contains `near`, or of the window in `region`, would cover, without taking one.
+pub fn measure(near: CGPoint, region: Option<CGRect>, limits: Limits) -> Result<Shot> {
+    if let Some(area) = region {
+        let (width, height) = fit(area, geom::SHARP, limits);
+        return Ok(Shot { jpeg: vec![], width, height, area });
+    }
     let displays = CGDisplay::active_displays().map_err(|e| anyhow!("Could not list the displays ({e})"))?;
     let areas: Vec<CGRect> = displays.into_iter().map(|id| CGDisplay::new(id).bounds()).collect();
     let area = *areas.iter().find(|a| a.contains(&near)).or(areas.first()).ok_or_else(|| anyhow!("No display found"))?;
-    let (width, height) = fit(area, 1.0, side);
+    let (width, height) = fit(area, 1.0, limits);
     Ok(Shot { jpeg: vec![], width, height, area })
 }
 
-/// Captures the display that contains `near`, or only `region` of it (global points).
-pub fn capture(near: CGPoint, region: Option<CGRect>, side: f64) -> Result<Shot> {
+/// Captures the display that contains `near`, or only `region` of it (global points): a window, or a detail to `zoom` into.
+pub fn capture(near: CGPoint, region: Option<CGRect>, limits: Limits, zoom: bool) -> Result<Shot> {
     let content = content()?;
     unsafe {
         let displays = content.displays();
@@ -116,7 +121,6 @@ pub fn capture(near: CGPoint, region: Option<CGRect>, side: f64) -> Result<Shot>
 
         let config = SCStreamConfiguration::new();
         let mut area = CGRect::new(&CGPoint::new(frame.origin.x, frame.origin.y), &CGSize::new(frame.size.width, frame.size.height));
-        let mut max_scale = 1.0;
         if let Some(r) = region {
             // sourceRect is relative to the display.
             let mut source = frame;
@@ -126,9 +130,13 @@ pub fn capture(near: CGPoint, region: Option<CGRect>, side: f64) -> Result<Shot>
             source.size.height = r.size.height;
             config.setSourceRect(source);
             area = r;
-            max_scale = 2.0;
         }
-        let (width, height) = fit(area, max_scale, side);
+        let most = match region {
+            Some(r) if zoom => geom::closest(r.size, filter.pointPixelScale() as f64),
+            Some(_) => geom::SHARP,
+            None => 1.0,
+        };
+        let (width, height) = fit(area, most, limits);
         config.setWidth(width);
         config.setHeight(height);
         config.setShowsCursor(true);
@@ -170,4 +178,23 @@ fn pixels(image: &CGImage) -> Result<(usize, usize, Vec<u8>), String> {
         }
     }
     Ok((width, height, rgb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs the Screen Recording permission"]
+    fn captures_only_the_part_asked_for() {
+        let limits = Limits { side: 1200.0, pixels: 900_000.0 };
+        let display = measure(CGPoint::new(1.0, 1.0), None, limits).unwrap().area;
+        let part = CGRect::new(&display.origin, &CGSize::new(800.0, 600.0));
+        let shot = capture(CGPoint::new(1.0, 1.0), Some(part), limits, false).unwrap();
+        assert_eq!((shot.width, shot.height), (520, 390));
+        assert!(shot.jpeg.starts_with(&[0xFF, 0xD8]));
+        let app = crate::apps::front().unwrap();
+        let window = app.window().and_then(|w| w.frame()).unwrap();
+        println!("display {:?}, window {window:?}, over it {:?}", display.size, app.over(window));
+    }
 }

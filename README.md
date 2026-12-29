@@ -184,10 +184,32 @@ If you correct the AI while it works, Claude Code, Codex, Antigravity CLI, Ollam
 | Stop the work                  | Esc, or Stop                                     | Esc, or Stop                                             |
 | Open the menu                  | Right-click or Control-click the menu bar icon   | Right-click the tray icon                                |
 | See the conversation so far    | The arrow in the panel. Select text to copy it   | The arrow in the panel. Right-click a message to copy it |
+| Start a new conversation       | The pencil in the panel, or `/clear`             | The pencil in the panel, or `/clear`                     |
 
 Replies can have headings, lists, code and links. Only web and mail links can be clicked. If a link's text names another address, the real one is shown after it. HTML stays plain text, and pictures are not loaded.
 
 An amber edge around the screen means it has the mouse. You share one pointer, so moving the mouse can knock a click off target, but does not stop the work unless you turn on [`takeover`](#settings).
+
+### Commands
+
+Type `/` in the small panel to see these. They also work where you type in the control panel, and never go to the AI.
+
+| Command           | What it does                                                                  |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `/panel`          | Opens the control panel. Also `/settings`                                     |
+| `/clear`          | Starts a new conversation. Also `/new`                                        |
+| `/stop`           | Stops the work, like Esc                                                      |
+| `/history`        | Shows or hides the conversation so far                                        |
+| `/usage`          | Shows or hides limits and tokens                                              |
+| `/model opus`     | Uses another model. Part of the name is enough, and `/model` alone lists them |
+| `/provider codex` | Uses another provider that is ready, or lists them                            |
+| `/voice`          | Turns the microphone on or off. Also `/mic`                                   |
+| `/low`            | Turns low token usage on or off                                               |
+| `/update`         | Looks for a new version                                                       |
+| `/quit`           | Quits DeskPincer. Also `/exit`                                                |
+| `/help`           | Lists these commands                                                          |
+
+Changing the model, the provider or low token usage starts a new conversation, and waits until the current work is done. Anything else that starts with a slash, such as a file's path, is an ordinary request.
 
 ## Voice
 
@@ -228,8 +250,8 @@ DeskPincer itself runs on your computer, but the AI usually does not. To decide 
 
 |                                                                                                                              | Where it goes                                                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What you type, or say once it is turned into text                                                                            | **Sent to the provider**                                                                                                                                                                                                                                                                             |
-| Screenshots of the display with the front window. That is the whole display, including other windows and notifications on it | **Sent to the provider**                                                                                                                                                                                                                                                                             |
+| What you type, or say once it is turned into text, with the name of the app and the title of the window you are in           | **Sent to the provider**                                                                                                                                                                                                                                                                             |
+| Screenshots of the front window and whatever is over or close around it, or of the whole display with everything on it       | **Sent to the provider**                                                                                                                                                                                                                                                                             |
 | Text from the front window: its app, title, buttons, fields and what is in them                                              | **Sent to the provider**                                                                                                                                                                                                                                                                             |
 | The sound of your voice                                                                                                      | Stays local. Kept in memory while it is turned into text, never saved                                                                                                                                                                                                                                |
 | Clicks, key presses and the safety checks                                                                                    | Local                                                                                                                                                                                                                                                                                                |
@@ -238,7 +260,7 @@ DeskPincer itself runs on your computer, but the AI usually does not. To decide 
 | Your login to a provider's app                                                                                               | Handled by that app. DeskPincer never sees it                                                                                                                                                                                                                                                        |
 | Your API keys                                                                                                                | In the macOS Keychain or the Windows Credential Manager. Sent only to the service they are for, never written to the settings file                                                                                                                                                                   |
 
-**When it is sent.** Only while it works on something you asked for: each time it looks at the screen, and after each set of actions. After actions it sends what changed in the window's text, and a screenshot only if that text says too little or the AI asks for one. DeskPincer takes no screenshots while it is idle. With the microphone on, though, anything it hears counts as a request and starts work.
+**When it is sent.** Only while it works on something you asked for: each time it looks at the screen, and after each set of actions. After actions it sends what changed in the window's text, and a screenshot only if that text says too little or the AI asks for one. A screenshot shows the whole display, including other windows and notifications, if the window fills most of it, if a step failed, or if the AI asks for that. DeskPincer takes no screenshots while it is idle. With the microphone on, though, anything it hears counts as a request and starts work.
 
 **What is left out.** DeskPincer's own windows are not in the screenshots, and the content of password fields is not in the window text. Anything else you can see, the AI can see, so close what you do not want to share.
 
@@ -292,6 +314,22 @@ Averages of 18 runs for each column: six tasks, three times each, with Claude Co
 
 The tokens are what the provider reported and the calls, screenshots and results were counted. Only the cost is an estimate, made by Claude Code. The tasks are short, and real apps and longer work will differ.
 
+#### Larger displays
+
+A screenshot shows the front window instead of the whole display, only as sharp as reading needs, and `look` takes one only if the list says too little or the AI asks. A window of 1440x900 costs Claude about 710 tokens this way, instead of 1,075 for a picture of the display around it. Close looks no longer enlarge what the display does not have, and long texts are cut further in very long lists.
+
+New input tokens per task, before (0.7.1) and after this change: seven tasks, three times each at 1440x900 and with Low Token Usage and four times each otherwise, with Claude Code 2.1.358 and Sonnet 5.6, December 2026. All 252 results were right.
+
+| Display                                        | 0.7.1 | Now   | Change |
+| ---------------------------------------------- | ----- | ----- | ------ |
+| 1440x900, window fills it                      | 4,852 | 4,528 | −7%    |
+| 2560x1440, window of 1440x900                  | 4,706 | 4,053 | −14%   |
+| 3840x2160 at 150%, window of 1440x900          | 4,305 | 4,032 | −6%    |
+| 3840x2160 at 150%, window fills it             | 4,903 | 4,815 | −2%    |
+| 2560x1440, window of 1440x900, Low Token Usage | 4,013 | 3,823 | −5%    |
+
+What the same task takes varies by a thousand tokens or more between runs, so the smaller differences may be chance. These numbers are higher than those above because every run starts with nothing in the provider's cache, and one task was added.
+
 ### Measuring speed
 
 The same six tasks, three times each, with version 0.6.1, Claude Code 2.1.358 and medium effort (low with Low Token Usage), December 2026. The time includes starting Claude Code, but not the short pauses that DeskPincer makes on a real desktop.
@@ -316,7 +354,7 @@ cargo build
 DESKPINCER_TEST_BRIDGE=$PWD/target/debug/deskpincer DESKPINCER_BENCH_ROUNDS=3 cargo test measure -- --ignored --nocapture
 ```
 
-`DESKPINCER_TEST_PROVIDER=codex` measures Codex, `DESKPINCER_BENCH_TASK="settings"` runs one task, `DESKPINCER_BENCH_ONE_TALK=1` runs all of them in one conversation, `DESKPINCER_BENCH_CONTEXT=65536` changes the context length for Ollama, and `DESKPINCER_BENCH_LOG=file.jsonl` keeps every run. The tasks, and what 0.4.1 sent, are in `src/bench/`. `cargo test bench` compares the size of what is sent without using any tokens.
+`DESKPINCER_TEST_PROVIDER=codex` measures Codex, `DESKPINCER_BENCH_TASK="settings"` runs one task, `DESKPINCER_BENCH_SCREEN="3840x2160@1.5"` sets the display and how much Windows enlarges things on it (add ` filled` for a window that fills it), `DESKPINCER_BENCH_ONE_TALK=1` runs all of them in one conversation, `DESKPINCER_BENCH_CONTEXT=65536` changes the context length for Ollama, and `DESKPINCER_BENCH_LOG=file.jsonl` keeps every run. The tasks, and what 0.4.1 sent, are in `src/bench/`. `cargo test bench` compares the size of what is sent without using any tokens.
 
 ## Settings
 
@@ -432,6 +470,7 @@ Contributions are welcome. The `master` branch is protected, so changes go in th
 | `markdown.rs`                | Reads the Markdown in replies, and lays it out on Windows                                                                                                                                                                                                                                                                                                                                   |
 | `voice.rs`                   | Turns speech into text                                                                                                                                                                                                                                                                                                                                                                      |
 | `console.rs`, `console.html` | The control panel, and the page it shows                                                                                                                                                                                                                                                                                                                                                    |
+| `commands.rs`                | What starts with a slash, such as `/clear`                                                                                                                                                                                                                                                                                                                                                  |
 | `talk.rs`                    | What the panel does with the microphone                                                                                                                                                                                                                                                                                                                                                     |
 | `history.rs`                 | The conversation so far                                                                                                                                                                                                                                                                                                                                                                     |
 | `guard.rs`                   | What needs a yes, and what is refused                                                                                                                                                                                                                                                                                                                                                       |
