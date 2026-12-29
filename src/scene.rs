@@ -63,6 +63,20 @@ pub fn picture(low: bool) -> Limits {
     if low { PICTURE_LOW } else { PICTURE }
 }
 
+/// Said with an enlarged part of the screenshot. Clicks use the one before, and models are bad at working
+/// out the way back: spelled out, they miss less and think shorter. `at` is its corner and `width` its
+/// width in that screenshot, `size` that of the enlarged picture.
+pub fn zoom_note(at: (f64, f64), width: f64, size: (usize, usize)) -> String {
+    format!(
+        "Zoomed in, {}x{}. Click positions still refer to the screenshot before: a spot at (a, b) in this picture is x = {:.0} + a / {f:.2}, y = {:.0} + b / {f:.2}.",
+        size.0,
+        size.1,
+        at.0,
+        at.1,
+        f = size.0 as f64 / width
+    )
+}
+
 impl Scene {
     /// Whether the list alone would leave the model guessing.
     pub fn needs_picture(&self) -> bool {
@@ -236,6 +250,12 @@ mod tests {
 
     fn many() -> Vec<Line> {
         (0..30).map(|n| control(&format!("button \"Item number {n}\""), "", (10, n * 20))).collect()
+    }
+
+    #[test]
+    fn a_zoom_says_the_way_back() {
+        let note = zoom_note((620.0, 130.0), 120.0, (1024, 512));
+        assert!(note.contains("1024x512") && note.contains("x = 620 + a / 8.53, y = 130 + b / 8.53"), "{note}");
     }
 
     #[test]

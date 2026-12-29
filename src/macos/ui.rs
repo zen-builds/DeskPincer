@@ -939,6 +939,7 @@ impl Ui {
     pub fn quit(&self) {
         self.controller.ivars().agent.shut_down();
         voice::shut_down();
+        self.talk.narrator.speech.shut_down();
         talk::stop(self);
         NSApplication::sharedApplication(self.mtm).terminate(None);
     }
@@ -1039,6 +1040,7 @@ impl Ui {
     }
 
     fn escape(&self) {
+        self.talk.narrator.speech.hush();
         if self.ctl.busy.load(SeqCst) || self.ctl.just_stopped() {
             self.let_go()
         } else if !talk::stop(self) {
@@ -1070,6 +1072,7 @@ impl Ui {
     }
 
     fn handle(&self, e: Event) {
+        self.talk.follow(&e);
         self.history.borrow_mut().record(&e);
         if matches!(e, Event::Working(_) | Event::Reply(_) | Event::Stopped(_) | Event::Problem(_)) {
             self.needs.borrow_mut().clear();

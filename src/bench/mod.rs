@@ -565,7 +565,8 @@ impl Tools for Pretend {
                 };
                 let area = me.sight.zoom(zoom)?;
                 me.zooms += 1;
-                Ok(vec![text(ZOOMED), picture_of(&me.take(area, way, true))])
+                let zoomed = me.take(area, way, true);
+                Ok(vec![text(me.sight.way_back(&zoomed)?), picture_of(&zoomed)])
             }),
             "act" => serde_json::from_value::<ActArgs>(args).map_err(anyhow::Error::from).map(|a| {
                 let total = a.actions.len();

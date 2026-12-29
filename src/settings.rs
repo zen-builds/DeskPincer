@@ -32,6 +32,17 @@ pub struct Settings {
     pub voice_hotkey: String,
     /// Such as "en" or "de"; "auto" works it out from the recording.
     pub voice_language: String,
+    /// The voice that reads replies out, see `speech.rs`. None keeps quiet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    /// For voices that offer several, which one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub speaker_voices: BTreeMap<String, String>,
+    /// The `voice.json` of each voice that the user agreed to, word for word.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub trusted_speakers: BTreeMap<String, String>,
+    /// The microphone cannot hear the voice, so it can stay on meanwhile.
+    pub headphones: bool,
     /// Another whisper-server to use, such as one built for the graphics card.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub whisper_path: Option<PathBuf>,
@@ -66,6 +77,10 @@ impl Default for Settings {
             voice_input: None,
             voice_hotkey: "ctrl+alt+KeyV".into(),
             voice_language: "auto".into(),
+            speaker: None,
+            speaker_voices: BTreeMap::new(),
+            trusted_speakers: BTreeMap::new(),
+            headphones: false,
             whisper_path: None,
             claude_path: None,
             provider_paths: BTreeMap::new(),

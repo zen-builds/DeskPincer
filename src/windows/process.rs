@@ -1,5 +1,6 @@
 //! Finding and starting the providers, and knowing who is on the other end of the socket.
 
+pub use super::kokoro::{install as install_kokoro, installed as kokoro_installed, Kokoro};
 use crate::settings::Settings;
 use crate::voice::{self, Download};
 use anyhow::{anyhow, bail, Result};
@@ -199,19 +200,29 @@ pub fn find_whisper(settings: &Settings) -> Result<PathBuf> {
 }
 
 pub fn install_whisper(progress: impl Fn(u64)) -> Result<()> {
-    let folder = whisper_folder()?;
-    let (zip, new) = (folder.with_extension("zip"), folder.with_extension("new"));
-    voice::fetch(&WHISPER, &zip, &progress)?;
+    install(&WHISPER, &whisper_folder()?, &progress)
+}
+
+/// Downloads an archive and unpacks it to this folder.
+pub fn install(from: &Download, folder: &Path, progress: &impl Fn(u64)) -> Result<()> {
+    let beside = |ending: &str| folder.with_file_name(format!("{}.{ending}", folder.file_name().unwrap_or_default().to_string_lossy()));
+    let (zip, new) = (beside("zip"), beside("new"));
+    voice::fetch(from, &zip, progress)?;
     let _ = std::fs::remove_dir_all(&new);
     std::fs::create_dir_all(&new)?;
     let done = system("tar.exe").arg("-xf").arg(&zip).arg("-C").arg(&new).stdout(Stdio::null()).stderr(Stdio::null()).status()?;
     let _ = std::fs::remove_file(&zip);
     if !done.success() {
-        bail!("The speech engine could not be unpacked. Choose the model again to retry.");
+        bail!("The download for voice could not be unpacked. Choose the model again to retry.");
     }
     // Only a complete folder gets the final name.
-    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::remove_dir_all(folder);
     Ok(std::fs::rename(new, folder)?)
+}
+
+/// The names of the voices that Kokoro has.
+pub fn kokoro_voices() -> &'static [&'static str] {
+    &super::kokoro::VOICES
 }
 
 /// A program that runs for as long as this value lives.

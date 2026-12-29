@@ -16,6 +16,7 @@ mod scene;
 mod secrets;
 mod shortcuts;
 mod settings;
+mod speech;
 mod talk;
 mod takeover;
 mod tree;
@@ -36,7 +37,7 @@ mod platform;
 compile_error!("DeskPincer runs on macOS and Windows only.");
 
 // Both platforms offer the same modules, so the rest of the app does not care which one it is on.
-use platform::{apps, ax, capture, hooks, input, mic, process, ui};
+use platform::{apps, ax, capture, hooks, input, mic, process, speaker, ui};
 
 use control::Control;
 use std::sync::Arc;

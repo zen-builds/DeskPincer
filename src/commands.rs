@@ -119,7 +119,13 @@ pub fn run(ui: &Ui, command: Command) {
         What::Panel => console::open(ui),
         What::Clear => ui.new_conversation(),
         What::Stop if busy => talk.agent.stop("Stopped."),
-        What::Stop => ui.explain("I am not working on anything.".into()),
+        What::Stop => {
+            let talking = talk.narrator.speech.sounding();
+            talk.narrator.speech.hush();
+            if !talking {
+                ui.explain("I am not working on anything.".into());
+            }
+        }
         What::History => ui.toggle_history(),
         What::Usage => ui.toggle_usage(),
         What::Voice => talk::press(ui),

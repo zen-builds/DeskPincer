@@ -4,9 +4,10 @@
 
 use crate::agent::Agent;
 use crate::console::Console;
-use crate::control::Control;
+use crate::control::{Control, Event};
 use crate::history::Entry;
 use crate::settings::Settings;
+use crate::speech::{self, Narrator};
 use crate::ui::{on_ui, Ui};
 use crate::voice::{self, Heard, Listener, Model};
 use crate::{apps, mic, process};
@@ -60,15 +61,25 @@ pub struct Talk {
     pub agent: Arc<Agent>,
     ctl: Arc<Control>,
     pub settings: Arc<Mutex<Settings>>,
+    pub narrator: Narrator,
     session: RefCell<Option<Session>>,
     count: Cell<u64>,
     /// Percentage of the download that has arrived.
     downloading: Cell<Option<u64>>,
+    /// Whether that is a voice to speak with, not a model to listen with.
+    for_speaking: Cell<bool>,
 }
 
 impl Talk {
     pub fn new(agent: Arc<Agent>, ctl: Arc<Control>, settings: Arc<Mutex<Settings>>) -> Self {
-        Talk { agent, ctl, settings, session: RefCell::new(None), count: Cell::new(0), downloading: Cell::new(None) }
+        let narrator = Narrator::new(settings.clone(), |why| on_ui(move |ui| ui.say(why)));
+        Talk { agent, ctl, settings, narrator, session: RefCell::new(None), count: Cell::new(0), downloading: Cell::new(None), for_speaking: Cell::new(false) }
+    }
+
+    /// Hears of everything that happens, before the panel shows it.
+    pub fn follow(&self, e: &Event) {
+        let listening = self.session.borrow().as_ref().is_some_and(|s| s.words.is_some());
+        self.narrator.follow(e, listening);
     }
 
     pub fn is_on(&self) -> bool {
@@ -79,8 +90,9 @@ impl Talk {
         self.downloading.get().is_some()
     }
 
-    pub fn progress(&self) -> Option<u64> {
-        self.downloading.get()
+    /// Of a model to listen with or, if `speaking`, of a voice.
+    pub fn progress(&self, speaking: bool) -> Option<u64> {
+        self.downloading.get().filter(|_| self.for_speaking.get() == speaking)
     }
 
     pub fn chosen(&self) -> Option<String> {
@@ -117,25 +129,39 @@ pub fn pick(ui: &Ui, model: &'static Model) {
     if engine && model.installed() {
         return ready(ui, model);
     }
-    talk.downloading.set(Some(0));
+    download(
+        ui,
+        false,
+        move |progress| {
+            if !engine {
+                process::install_whisper(progress)?;
+            }
+            if model.installed() { Ok(()) } else { model.download(progress) }
+        },
+        move |ui| ready(ui, model),
+    );
+}
+
+/// Fetches something in the background, then goes on with `then`.
+fn download(ui: &Ui, speaking: bool, fetch: impl FnOnce(fn(u64)) -> Result<()> + Send + 'static, then: impl FnOnce(&Ui) + Send + 'static) {
+    ui.talk().for_speaking.set(speaking);
+    ui.talk().downloading.set(Some(0));
     ui.appear();
     ui.show_voice();
     std::thread::spawn(move || {
-        let progress = |percent| {
+        let done = fetch(|percent| {
             on_ui(move |ui| {
                 if ui.talk().downloading.get().is_some_and(|p| p != percent) {
                     ui.talk().downloading.set(Some(percent));
                     ui.show_voice();
                 }
             })
-        };
-        let engine = if engine { Ok(()) } else { process::install_whisper(progress) };
-        let done = engine.and_then(|_| if model.installed() { Ok(()) } else { model.download(progress) });
+        });
         on_ui(move |ui| {
             ui.talk().downloading.set(None);
             ui.show_voice();
             match done {
-                Ok(()) => ready(ui, model),
+                Ok(()) => then(ui),
                 Err(e) => ui.say(e.to_string()),
             }
         });
@@ -172,8 +198,58 @@ pub fn pick_input(ui: &Ui, id: Option<String>) {
     }
 }
 
+/// Speaks with this voice from now on, or not at all if it is empty.
+pub fn pick_speaker(ui: &Ui, id: &str) {
+    let talk = ui.talk();
+    if id.is_empty() {
+        change(ui, |s| s.speaker = None);
+        return talk.narrator.off();
+    }
+    let module = match speech::module(id) {
+        Ok(m) => m,
+        Err(e) => return ui.say(e.to_string()),
+    };
+    if id == speech::KOKORO && cfg!(windows) && !process::kokoro_installed() {
+        if talk.is_downloading() {
+            return ui.say("Another voice model is still downloading.".into());
+        }
+        return download(ui, true, |progress| process::install_kokoro(progress), |ui| pick_speaker(ui, speech::KOKORO));
+    }
+    if let Some(risk) = module.risk() {
+        let known = talk.settings.lock().unwrap().trusted_speakers.get(id) == Some(&module.text);
+        if !known && !ui.warn(&format!("Use the voice “{}”?", module.name), &risk, "Use It") {
+            return;
+        }
+    }
+    change(ui, |s| {
+        s.speaker = Some(id.into());
+        if module.risk().is_some() {
+            s.trusted_speakers.insert(id.into(), module.text.clone());
+        }
+        // Its own first voice, so that none is left to chance.
+        if let Some(first) = module.voices.first() {
+            s.speaker_voices.entry(id.into()).or_insert_with(|| first.id.clone());
+        }
+    });
+    talk.narrator.say(speech::SAMPLE);
+}
+
+/// Which of the chosen module's voices to use.
+pub fn pick_speaker_voice(ui: &Ui, voice: &str) {
+    let Some(id) = ui.talk().settings.lock().unwrap().speaker.clone() else { return };
+    change(ui, |s| drop(s.speaker_voices.insert(id, voice.into())));
+    ui.talk().narrator.say(speech::SAMPLE);
+}
+
+fn change(ui: &Ui, how: impl FnOnce(&mut Settings)) {
+    let mut s = ui.talk().settings.lock().unwrap();
+    how(&mut s);
+    let _ = s.save();
+}
+
 /// The microphone button and its shortcut: turns listening on or off.
 pub fn press(ui: &Ui) {
+    ui.talk().narrator.speech.hush();
     ui.appear();
     if stop(ui) {
         return;
@@ -213,10 +289,15 @@ fn start(ui: &Ui) -> Result<()> {
     talk.count.set(id);
     let names = || format!("DeskPincer, Claude, {}.", apps::front().map(|a| a.name).unwrap_or_default());
     let ctl = talk.ctl.clone();
-    let listener = Listener::start(engine, model, settings.voice_language, settings.voice_input, names, move |what| {
+    let speech = talk.narrator.speech.clone();
+    let (voice, shared) = (speech.clone(), talk.settings.clone());
+    // Or it would take what it says itself for a message from the user.
+    let deaf = move || voice.sounding() && !shared.lock().unwrap().headphones;
+    let listener = Listener::start(engine, model, settings.voice_language, settings.voice_input, names, deaf, move |what| {
         // Before the panel hears of it, so that the mouse holds still at once.
         if matches!(what, Heard::Started) {
             ctl.paused.store(true, SeqCst);
+            speech.interrupt();
         }
         on_ui(move |ui| heard(ui, id, what));
     });
@@ -264,8 +345,13 @@ fn heard(ui: &Ui, id: u64, what: Heard) {
 fn obey(ui: &Ui, text: String) {
     let talk = ui.talk();
     let asking = talk.ctl.confirming.load(SeqCst);
+    // With headphones the microphone cannot hear us, and an answer often repeats words of the question.
+    let us = talk.narrator.speech.was_us(&text) && !talk.settings.lock().unwrap().headphones;
     if voice::means_stop(&text) {
         return talk.agent.stop("Stopped.");
+    }
+    if us && !voice::means_no(&text) {
+        return;
     }
     if !(asking && voice::means_no(&text)) {
         // Unless they are also writing something, the agent needs the keyboard back.
