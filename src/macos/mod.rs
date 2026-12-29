@@ -8,6 +8,7 @@ pub mod keys;
 pub mod mic;
 pub mod permissions;
 pub mod process;
+pub mod speaker;
 pub mod ui;
 pub mod update;
 

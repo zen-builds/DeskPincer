@@ -96,6 +96,14 @@ impl Sight {
         let b = shot.to_screen((x + w).min(shot.width as f64), (y + h).min(shot.height as f64));
         Ok(Rect::new(&a, &Size::new(b.x - a.x, b.y - a.y)))
     }
+
+    /// What to say with that part, once `zoomed`: how positions in it translate to the screenshot.
+    fn way_back(&self, zoomed: &Shot) -> Result<String> {
+        let shot = self.shot()?;
+        let scale = shot.width as f64 / shot.area.size.width;
+        let at = ((zoomed.area.origin.x - shot.area.origin.x) * scale, (zoomed.area.origin.y - shot.area.origin.y) * scale);
+        Ok(scene::zoom_note(at, zoomed.area.size.width * scale, (zoomed.width, zoomed.height)))
+    }
 }
 
 #[derive(Default)]
@@ -271,8 +279,6 @@ pub fn tool_list() -> Value {
     ])
 }
 
-const ZOOMED: &str = "Zoomed in. Click positions still refer to the screenshot before.";
-
 fn text(t: impl Into<String>) -> Value {
     json!({"type": "text", "text": t.into()})
 }
@@ -324,7 +330,7 @@ impl Desktop {
         if let Some(zoom) = args.zoom {
             let area = seen.sight.zoom(zoom)?;
             let zoomed = capture::capture(center(area), Some(area), scene::picture(false), true)?;
-            return Ok(vec![text(ZOOMED), picture_of(&zoomed)]);
+            return Ok(vec![text(seen.sight.way_back(&zoomed)?), picture_of(&zoomed)]);
         }
         self.observe(seen, args.screenshot.or(args.display.then_some(true)), args.display, false, args.all)
     }
@@ -813,6 +819,20 @@ mod tests {
         let away = rect(2000.0, 0.0, 800.0, 600.0);
         s.update(of(away), Some(away), Some(away), false);
         assert!(s.locate(10.0, 20.0).is_err());
+    }
+
+    #[test]
+    fn a_zoom_says_the_way_back_to_a_picture_of_a_window() {
+        let rect = |x, y, w, h| Rect::new(&Point::new(x, y), &Size::new(w, h));
+        let window = rect(1000.0, 300.0, 1200.0, 800.0);
+        let mut s = Sight::default();
+        s.update(Shot { jpeg: vec![], width: 600, height: 400, area: window }, Some(window), Some(window), true);
+        let zoomed = Shot { jpeg: vec![], width: 800, height: 400, area: s.zoom([100.0, 50.0, 200.0, 100.0]).unwrap() };
+        let note = s.way_back(&zoomed).unwrap();
+        assert!(note.contains("x = 100 + a / 4.00, y = 50 + b / 4.00"), "{note}");
+        // Following the note leads to the same place on the screen.
+        let (there, back) = (zoomed.to_screen(400.0, 200.0), s.locate(200.0, 100.0).unwrap());
+        assert_eq!((there.x, there.y), (back.x, back.y));
     }
 
     #[test]
