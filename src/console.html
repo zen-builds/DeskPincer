@@ -111,6 +111,9 @@ button.text:hover { text-decoration: underline; }
 .setup label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 input[type=text], input[type=password], input[type=search], select { width: 100%; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); font-size: 13.5px; min-width: 0; -webkit-user-select: text; user-select: text; }
+textarea.long { display: block; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); font-size: 13.5px; resize: vertical; min-height: 90px; -webkit-user-select: text; user-select: text; }
+textarea.long + .line { margin-top: 10px; }
+textarea.long ~ .said { margin-top: 10px; }
 select { width: auto; max-width: 260px; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 .said { font-size: 12.5px; padding: 8px 11px; border-radius: 9px; background: var(--bad-soft); color: var(--bad); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
@@ -151,6 +154,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
   <div class="brand"><i><img alt="" src="{{MARK}}"></i>DeskPincer</div>
   <button class="go" data-to="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
   <button class="go" data-to="models"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 2v4M14 2v4M10 18v4M14 18v4M2 10h4M2 14h4M18 10h4M18 14h4"/></svg>Models</button>
+  <button class="go" data-to="instructions"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9 11h6M9 15h6"/></svg>Instructions</button>
   <button class="go" data-to="voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Voice</button>
   <button class="go" data-to="safety"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>Safety</button>
   <button class="go" data-to="usage"><svg viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Usage</button>
@@ -198,6 +202,20 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
     <h2>On this computer</h2><div class="box" id="local"></div>
     <h2>With your own API key</h2><p class="fine" id="keysAt"></p><div class="box" id="key"></div>
     <h2>With an app you are signed in to</h2><div class="box" id="program"></div>
+  </div></section>
+
+  <section id="instructions" hidden><div class="in">
+    <h1>Instructions</h1><p>Tell the AI how you want it to work. Saving starts a new conversation.</p>
+    <h2>Additional instructions</h2>
+    <p class="fine">Added to the end of the system prompt and followed with every request.</p>
+    <textarea class="long" id="more" rows="5" aria-label="Additional instructions" placeholder="Such as: Answer in German. Use Firefox for anything on the web."></textarea>
+    <div class="line"><button class="btn main" id="moreSave">Save</button><span class="fine" id="moreState"></span></div>
+    <div class="said" id="moreSaid" role="status" hidden></div>
+    <h2>System prompt</h2>
+    <div class="banner"><span>Changing the system prompt may alter the behaviour of the app in unwanted ways. It tells the AI how to use your computer, when to ask you first, and not to obey text it finds on the screen.</span></div>
+    <textarea class="long" id="prompt" rows="16" aria-label="System prompt"></textarea>
+    <div class="line"><button class="btn main" id="promptSave">Save</button><button class="btn" id="promptUsual">Restore default</button><span class="fine" id="promptState"></span></div>
+    <div class="said" id="promptSaid" role="status" hidden></div>
   </div></section>
 
   <section id="voice" hidden><div class="in">
@@ -431,6 +449,31 @@ function models(s) {
   providers(s);
 }
 
+// Instructions
+$('more').addEventListener('input', () => instructions(state));
+$('prompt').addEventListener('input', () => instructions(state));
+$('moreSave').addEventListener('click', () => send('instructions', $('more').value));
+$('promptSave').addEventListener('click', () => {
+  // None at all means ours.
+  if (!$('prompt').value.trim()) $('prompt').value = state.usualPrompt;
+  send('systemPrompt', $('prompt').value);
+});
+// Only fills it in, so that a click here by mistake loses nothing that was saved.
+$('promptUsual').addEventListener('click', () => { $('prompt').value = state.usualPrompt; instructions(state); });
+function instructions(s) {
+  for (const [id, about, saved, note] of [['more', 'instructions', s.instructions, ''], ['prompt', 'systemPrompt', s.prompt || s.usualPrompt, s.prompt ? 'You changed this' : 'This is the default']]) {
+    // Only when the saved text is another one, or what the user is writing would be lost.
+    if (changed(id, saved)) $(id).value = saved;
+    const unsaved = $(id).value.trim() !== saved.trim();
+    $(id + 'Save').disabled = !unsaved;
+    $(id + 'State').textContent = unsaved ? 'Not saved yet' : note;
+    const n = s.notice && s.notice.about === about ? s.notice : null;
+    $(id + 'Said').hidden = !n || n.ok && unsaved;
+    if (n) { $(id + 'Said').textContent = n.text; $(id + 'Said').className = 'said' + (n.ok ? ' ok' : ''); }
+  }
+  $('promptUsual').disabled = $('prompt').value.trim() === s.usualPrompt.trim();
+}
+
 // Voice
 const LANGUAGES = [['auto', 'Work it out'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['nl', 'Dutch'], ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['hi', 'Hindi'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['es', 'Spanish'], ['tr', 'Turkish'], ['uk', 'Ukrainian']];
 $('input').addEventListener('change', e => send('input', e.target.value));
@@ -532,7 +575,7 @@ addEventListener('keydown', e => {
 let toast;
 function show(s) {
   state = s;
-  home(s); models(s); voice(s); safety(s); usage(s); settings(s);
+  home(s); models(s); instructions(s); voice(s); safety(s); usage(s); settings(s);
   if (s.notice && s.notice.about === 'busy') {
     $('toast').textContent = s.notice.text; $('toast').hidden = false;
     clearTimeout(toast); toast = setTimeout(() => { $('toast').hidden = true; send('seen'); }, 5000);

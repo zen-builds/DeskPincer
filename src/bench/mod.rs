@@ -681,7 +681,7 @@ fn run(provider: Provider, way: Way, tasks: &[&Task], mut each: impl FnMut(Value
         socket: socket.clone(),
         folder,
         // Otherwise the provider still has the same run from before in its cache, and it seems to cost nothing.
-        prompt: format!("(Run {}-{:?})\n\n", std::process::id(), std::time::UNIX_EPOCH.elapsed().unwrap()) + &if way == Way::Before { before::PROMPT.into() } else { crate::agent::prompt(way == Way::Low) },
+        prompt: format!("(Run {}-{:?})\n\n", std::process::id(), std::time::UNIX_EPOCH.elapsed().unwrap()) + &if way == Way::Before { before::PROMPT.into() } else { crate::agent::prompt(&crate::settings::Settings { low_tokens: way == Way::Low, ..Default::default() }) },
         model: std::env::var("DESKPINCER_TEST_MODEL").ok().or(settings.model_for(provider)),
         effort: if way == Way::Low { "low".into() } else { settings.effort },
         low: way == Way::Low,
@@ -851,7 +851,7 @@ fn the_same_steps_send_much_less() {
     ];
     let cost = |way: Way| {
         let desk = Pretend { way, inner: Mutex::new(Inner { world: World::open("Mail"), ..Default::default() }) };
-        let prompt = if way == Way::Before { before::PROMPT.into() } else { crate::agent::prompt(way == Way::Low) };
+        let prompt = if way == Way::Before { before::PROMPT.into() } else { crate::agent::prompt(&crate::settings::Settings { low_tokens: way == Way::Low, ..Default::default() }) };
         let fixed = (prompt.len() + desk.list().to_string().len()) / 4;
         let mut results = 0;
         for (tool, args) in &steps {

@@ -11,11 +11,12 @@ use crate::history::Entry;
 use crate::markdown::{self, Kind};
 use crate::platform::console::{self as system, Window};
 use crate::provider::{self, Provider};
+use crate::settings::{tidy_prompt, LONGEST_INSTRUCTIONS, LONGEST_PROMPT};
 use crate::shortcuts::{self, Shortcut};
 use crate::talk::{self, Panel};
 use crate::ui::{on_ui, Ui};
 use crate::usage::{self, Usage};
-use crate::{apps, mic, process, secrets, speech, trust, update, voice};
+use crate::{agent, apps, mic, process, secrets, speech, trust, update, voice};
 use serde_json::{json, Value};
 use std::cell::{OnceCell, RefCell};
 use std::sync::atomic::Ordering::SeqCst;
@@ -191,6 +192,7 @@ fn state(ui: &Ui) -> Value {
         "connecting": s.connecting.map(Provider::id),
         "models": s.models, "model": s.model,
         "effort": settings.effort, "lowTokens": ctl.low_tokens.load(SeqCst), "context": settings.ollama_context,
+        "prompt": settings.system_prompt.filter(|p| !p.trim().is_empty()), "usualPrompt": agent::usual_prompt(), "instructions": settings.instructions,
         "voice": {
             "models": voice::MODELS.iter().map(|m| json!({"id": m.id, "title": m.title(), "installed": m.installed()})).collect::<Vec<_>>(),
             "model": settings.voice_model, "on": talk.is_on(), "progress": talk.progress(false),
@@ -283,6 +285,22 @@ fn obey(ui: &Ui, message: &str) {
             }
         }
         "lowTokens" => talk.agent.choose_low_tokens(!ctl.low_tokens.load(SeqCst)),
+        "systemPrompt" => match tidy_prompt(value, LONGEST_PROMPT) {
+            Ok(text) => {
+                // Ours is not saved, so that it still improves with new versions.
+                let own = Some(text).filter(|t| !t.is_empty() && *t != agent::usual_prompt());
+                console.tell(command, true, if own.is_some() { "Saved. This is a new conversation." } else { "Using the default. This is a new conversation." });
+                talk.agent.change(|s| s.system_prompt = own);
+            }
+            Err(why) => console.tell(command, false, why),
+        },
+        "instructions" => match tidy_prompt(value, LONGEST_INSTRUCTIONS) {
+            Ok(text) => {
+                console.tell(command, true, "Saved. This is a new conversation.");
+                talk.agent.change(|s| s.instructions = text);
+            }
+            Err(why) => console.tell(command, false, why),
+        },
         "allowAll" => trust::toggle(ui),
         "takeover" => {
             let on = !ctl.takeover.load(SeqCst);
@@ -440,7 +458,7 @@ mod tests {
 
     #[test]
     fn the_ai_cannot_change_how_it_works() {
-        for c in ["provider", "model", "connect", "forget", "takeover", "shortcut", "autoUpdate", "something new"] {
+        for c in ["provider", "model", "connect", "forget", "takeover", "shortcut", "autoUpdate", "systemPrompt", "instructions", "something new"] {
             assert!(is_change(c), "{c}");
         }
         assert!(!is_change("stop") && !is_change("send"));

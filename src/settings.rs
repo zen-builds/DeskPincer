@@ -18,6 +18,12 @@ pub struct Settings {
     pub effort: String,
     /// Uses fewer tokens where it can, at the price of some detail.
     pub low_tokens: bool,
+    /// Replaces our own system prompt, see `agent.rs`. None uses ours, also when a new version improves it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    /// What the user wants the AI to know or do besides, added to the end of the system prompt.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub instructions: String,
     pub hotkey: String,
     /// Whether moving the mouse, clicking or typing stops the agent. Esc always does.
     pub takeover: bool,
@@ -62,6 +68,22 @@ pub struct Settings {
     pub ollama_context: u64,
 }
 
+/// Together they have to fit into a command line, which Windows limits to 32,767 UTF-16 units.
+pub const LONGEST_PROMPT: usize = 16_000;
+pub const LONGEST_INSTRUCTIONS: usize = 8_000;
+
+/// Text for the system prompt as it can be saved, or what is wrong with it.
+pub fn tidy_prompt(text: &str, longest: usize) -> std::result::Result<String, String> {
+    // No program can be started with a NUL in what it is given, and the others mean nothing to an AI.
+    let text: String = text.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    let text = text.trim();
+    let long = text.encode_utf16().count();
+    if long > longest {
+        return Err(format!("That is too long: {long} characters, and at most {longest} fit. Nothing was saved."));
+    }
+    Ok(text.into())
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -70,6 +92,8 @@ impl Default for Settings {
             models: BTreeMap::new(),
             effort: "medium".into(),
             low_tokens: false,
+            system_prompt: None,
+            instructions: String::new(),
             hotkey: "ctrl+alt+Space".into(),
             takeover: false,
             auto_update: true,
@@ -164,6 +188,14 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prompt_is_tidied() {
+        assert_eq!(tidy_prompt("  a\r\n\tb\0\u{1b} \n", 10).unwrap(), "a\n\tb");
+        assert_eq!(tidy_prompt(" \n ", 10).unwrap(), "");
+        assert!(tidy_prompt("12345", 5).is_ok() && tidy_prompt("123456", 5).is_err());
+        assert!(tidy_prompt("🦀🦀🦀", 5).is_err(), "Windows counts each of these twice");
+    }
 
     #[test]
     fn a_broken_file_is_reported_and_kept() {

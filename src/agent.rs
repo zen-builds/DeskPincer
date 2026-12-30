@@ -50,15 +50,27 @@ Replies appear in a small panel: one to three short sentences with what you did 
 
 const LOW: &str = "\n\nThe user is saving tokens: say nothing between steps, look and take screenshots only when you cannot go on without, answer in one or two sentences, and skip offers.";
 
-pub fn prompt(low: bool) -> String {
-    let mut text = if cfg!(windows) {
+/// Our own system prompt, which the user can replace in the control panel.
+pub fn usual_prompt() -> String {
+    if cfg!(windows) {
         PROMPT.replace("{computer}", "Windows PC")
             + "\n\nThis is Windows: use ctrl where a Mac uses cmd. Many apps have no menu bar, so prefer the listed controls to the menu action."
     } else {
         PROMPT.replace("{computer}", "Mac")
-    };
-    if low {
+    }
+}
+
+/// The whole system prompt, with what the user changed or added.
+pub fn prompt(settings: &Settings) -> String {
+    let own = settings.system_prompt.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    let mut text = own.map_or_else(usual_prompt, Into::into);
+    if settings.low_tokens {
         text += LOW;
+    }
+    let more = settings.instructions.trim();
+    if !more.is_empty() {
+        text += "\n\nThe user added these instructions for everything you do:\n";
+        text += more;
     }
     text
 }
@@ -239,7 +251,7 @@ impl Agent {
             bridge: bridge()?,
             socket: self.socket.clone(),
             folder: Settings::folder()?,
-            prompt: prompt(settings.low_tokens),
+            prompt: prompt(&settings),
             model: settings.model_for(provider),
             effort: if settings.low_tokens { "low".into() } else { settings.effort },
             low: settings.low_tokens,
@@ -585,6 +597,20 @@ done
             assert!(Instant::now() < end, "timed out: {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn the_user_can_change_the_prompt() {
+        let mut s = Settings::default();
+        assert_eq!(prompt(&s), usual_prompt());
+        s.instructions = " Answer in German. ".into();
+        assert!(prompt(&s).starts_with(&usual_prompt()) && prompt(&s).ends_with(":\nAnswer in German."));
+        s.system_prompt = Some("Be a crab.".into());
+        s.low_tokens = true;
+        assert!(prompt(&s).starts_with(&format!("Be a crab.{LOW}")) && prompt(&s).ends_with("Answer in German."));
+        // Without any, the AI would not know what it is for.
+        s = Settings { system_prompt: Some(" \n".into()), ..Default::default() };
+        assert_eq!(prompt(&s), usual_prompt());
     }
 
     #[test]
