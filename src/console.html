@@ -86,6 +86,16 @@ button.text:hover { text-decoration: underline; }
 .gap { flex: 1; }
 .head { display: flex; align-items: center; margin-bottom: 10px; min-height: 34px; }
 
+.to { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; max-height: 96px; overflow-y: auto; flex: none; }
+.to button { display: flex; align-items: center; gap: 5px; padding: 4px 11px; border-radius: 8px; border: 1px solid var(--edge); font-size: 12.5px; color: var(--muted); max-width: 220px; }
+.to button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.to button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 560; }
+.to button:disabled { opacity: .5; }
+.to svg { width: 13px; height: 13px; }
+.plan { padding: 0 14px 14px; display: grid; gap: 8px; font-size: 13px; }
+.plan small { display: block; color: var(--muted); }
+.bad { color: var(--bad) !important; }
+input[type=number] { width: 92px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); font-size: 13.5px; }
 #picks { margin-bottom: 8px; max-height: 210px; overflow-y: auto; flex: none; }
 #picks button { display: block; width: 100%; padding: 8px 14px; text-align: left; }
 #picks button:hover, #picks button:focus-visible { background: var(--soft); }
@@ -160,6 +170,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
   <button class="go" data-to="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
   <button class="go" data-to="models"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 2v4M14 2v4M10 18v4M14 18v4M2 10h4M2 14h4M18 10h4M18 14h4"/></svg>Models</button>
   <button class="go" data-to="instructions"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9 11h6M9 15h6"/></svg>Instructions</button>
+  <button class="go" data-to="knowledge"><svg viewBox="0 0 24 24"><path d="M12 6c-2-1.6-5-2-8-1.6v13.2c3-.4 6 0 8 1.6 2-1.6 5-2 8-1.6V4.4c-3-.4-6 0-8 1.6zM12 6v13.2"/></svg>Knowledge</button>
   <button class="go" data-to="skills"><svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>Skills</button>
   <button class="go" data-to="voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Voice</button>
   <button class="go" data-to="safety"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>Safety</button>
@@ -180,6 +191,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
         <div class="ideas" id="ideas"></div>
       </div>
       <div id="talk" hidden></div>
+      <div class="to" id="to" role="group" aria-label="Folders to talk to" hidden></div>
       <div class="box" id="picks" hidden></div>
       <div class="ask">
         <textarea id="ask" aria-label="Your request" placeholder="Ask for anything you would do yourself"></textarea>
@@ -223,6 +235,30 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
     <textarea class="long" id="prompt" rows="16" aria-label="System prompt"></textarea>
     <div class="line"><button class="btn main" id="promptSave">Save</button><button class="btn" id="promptUsual">Restore default</button><span class="fine" id="promptState"></span></div>
     <div class="said" id="promptSaid" role="status" hidden></div>
+  </div></section>
+
+  <section id="knowledge" hidden><div class="in">
+    <h1>Knowledge</h1><p>Folders you can ask about. Pick the ones to talk to on the Home page.</p>
+    <div class="said" id="baseSaid" role="status" style="margin-top:14px" hidden></div>
+    <div id="baseList">
+      <h2>Your folders</h2><div class="box" id="bases"></div>
+      <div class="line" style="margin-top:10px"><button class="btn main" id="baseAdd">Add folders…</button></div>
+      <p class="fine" style="margin-top:10px">I read PDF, Word, PowerPoint, OpenDocument, text, web pages, tables as CSV, and code. When a document is added, changed or deleted, the index follows within seconds. If you delete a folder, its index goes too.</p>
+      <p class="fine" style="margin-top:8px">The index stays on this computer. The passages that fit your question go to your AI provider.</p>
+    </div>
+    <div id="baseForm" hidden>
+      <h2 id="baseTitle"></h2><p class="fine" id="basePaths" style="white-space:pre-line;overflow-wrap:anywhere"></p>
+      <h2>How to split the documents</h2>
+      <div class="box">
+        <div class="row"><div class="what"><b>Chunking</b><small id="chunkHint"></small></div><div class="pick" id="chunkBy" role="radiogroup" aria-label="Chunking"><button role="radio" data-c="ai">AI decides</button><button role="radio" data-c="own">My own</button></div></div>
+        <div class="row own"><div class="what"><b>Split</b><small id="splitHint"></small></div><select id="chunkSplit" aria-label="Split"></select></div>
+        <div class="row own"><div class="what"><b>Longest passage</b><small>In characters, 200 to 6,000. Short for facts, long for arguments.</small></div><input type="number" id="chunkSize" min="200" max="6000" step="100" aria-label="Longest passage"></div>
+        <div class="row own"><div class="what"><b>Overlap</b><small>How much of the end of a passage the next one repeats. At most half of its length.</small></div><input type="number" id="chunkOverlap" min="0" max="3000" step="50" aria-label="Overlap"></div>
+      </div>
+      <h2>How to search them</h2>
+      <div class="box"><div class="row"><div class="what"><b>Indexing</b><small id="meaningHint"></small></div><select id="meaning" aria-label="Indexing"></select></div></div>
+      <div class="line" style="margin-top:14px"><button class="btn main" id="baseSave"></button><button class="btn" id="baseCancel">Cancel</button></div>
+    </div>
   </div></section>
 
   <section id="skills" hidden><div class="in">
@@ -368,7 +404,17 @@ function reply(blocks) {
     return el('div', { class: kind.is }, ...inside);
   }));
 }
+/** The folders to talk to. */
+function talkTo(s) {
+  const all = s.knowledge.bases;
+  $('to').hidden = !all.length;
+  if (!changed('to', [all.map(b => [b.id, b.name, b.chosen, !!b.doing]), s.busy])) return;
+  const on = all.filter(b => b.chosen);
+  $('ask').placeholder = on.length ? 'Ask ' + on.map(b => b.name).join(', ') : 'Ask for anything you would do yourself';
+  $('to').replaceChildren(el('span', { class: 'fine' }, 'Talk to'), ...all.map(b => el('button', { 'aria-pressed': b.chosen, disabled: s.busy, title: b.path, onclick: () => send('baseChoose', b.id, { on: !b.chosen }) }, b.chosen ? tick() : null, el('span', {}, b.name + (b.doing ? '…' : '')))));
+}
 function home(s) {
+  talkTo(s);
   const p = s.providers.find(p => p.id === s.provider);
   const model = (s.models.find(m => m[0] === s.model) || [])[1];
   $('chip').textContent = p ? p.name + (model ? ' · ' + model : '') : 'Choose a model';
@@ -515,6 +561,64 @@ function instructions(s) {
   $('promptUsual').disabled = $('prompt').value.trim() === s.usualPrompt.trim();
 }
 
+// Knowledge
+const SPLITS = { headings: ['By headings', 'A new passage at each heading. For contracts, manuals and notes.'], paragraphs: ['By paragraphs', 'Keeps paragraphs whole. For letters, articles and code.'], sentences: ['By sentences', 'Keeps sentences whole. For dense text full of facts.'], lines: ['By lines', 'Keeps lines whole. For tables, logs, chats and lists.'], fixed: ['By length alone', 'Cuts between words, wherever the length is reached.'] };
+let base = null, ownChunks = false, showing = null;
+$('chunkSplit').append(...Object.entries(SPLITS).map(([id, [name]]) => el('option', { value: id }, name)));
+$('chunkSplit').addEventListener('change', () => chunking());
+for (const b of $('chunkBy').children) b.addEventListener('click', () => { ownChunks = b.dataset.c === 'own'; chunking(); });
+$('baseAdd').addEventListener('click', () => send('baseAdd'));
+$('baseCancel').addEventListener('click', () => { base = null; send('baseCancel'); });
+$('baseSave').addEventListener('click', () => {
+  const n = (id, low, high) => Math.min(high, Math.max(low, Math.round(+$(id).value || low))), size = n('chunkSize', 200, 6000);
+  send('baseSave', base.id || '', { rule: ownChunks ? { split: $('chunkSplit').value, size, overlap: n('chunkOverlap', 0, size / 2) } : null, meaning: $('meaning').value });
+  base = null;
+});
+function chunking() {
+  for (const b of $('chunkBy').children) b.setAttribute('aria-checked', (b.dataset.c === 'own') === ownChunks);
+  for (const r of document.querySelectorAll('.own')) r.hidden = !ownChunks;
+  $('chunkHint').textContent = ownChunks ? 'The same for every document in the folder.' : 'It looks at the type and content of your documents and picks a way for each kind. For that, up to two short samples of each kind go to your AI provider, now and when a new kind appears.';
+  $('splitHint').textContent = SPLITS[$('chunkSplit').value][1];
+}
+/** Fills in the form for new folders, or for one that is there. */
+function openBase(b) {
+  base = b;
+  const r = b.rule || { split: 'paragraphs', size: 1200, overlap: 200 };
+  ownChunks = !!b.rule;
+  $('chunkSplit').value = r.split; $('chunkSize').value = r.size; $('chunkOverlap').value = r.overlap;
+  $('baseTitle').textContent = b.name; $('basePaths').textContent = b.path;
+  $('baseSave').textContent = b.id ? 'Save and index again' : 'Index';
+  const models = [...new Set([...state.knowledge.embedders, b.meaning].filter(Boolean))];
+  $('meaning').replaceChildren(el('option', { value: '' }, 'Words'), ...models.map(m => el('option', { value: m, selected: m === b.meaning }, 'Words and meaning, ' + m)));
+  $('meaningHint').textContent = models.length ? 'Meaning also finds passages that use other words than you do. Ollama works it out, which takes longer.' : 'Finds passages by their words, and the AI tries several. To search by meaning too, get a model in Ollama, such as with “ollama pull embeddinggemma”.';
+  chunking();
+}
+function knowledge(s) {
+  const n = s.notice && s.notice.about === 'knowledge' ? s.notice : null;
+  $('baseSaid').hidden = !n;
+  if (n) { $('baseSaid').textContent = n.text; $('baseSaid').className = 'said' + (n.ok ? ' ok' : ''); }
+  if (changed('adding', s.adding)) {
+    if (s.adding.length) openBase({ name: s.adding.length > 1 ? s.adding.length + ' folders' : 'New folder', path: s.adding.join('\n') });
+    else if (base && !base.id) base = null;
+  }
+  $('baseList').hidden = !!base; $('baseForm').hidden = !base;
+  if (!changed('bases', [s.knowledge.bases, showing])) return;
+  const count = (n, one) => n.toLocaleString() + ' ' + one + (n === 1 ? '' : 's');
+  $('bases').replaceChildren(...s.knowledge.bases.map(b => {
+    const facts = b.doing ? b.doing + '…' : b.documents == null ? 'Waiting…' : count(b.documents, 'document') + ', ' + count(b.passages, 'passage') + (b.unread.count ? ', ' + b.unread.count + ' without readable text' : '');
+    const open = showing === b.id;
+    const plan = open ? el('div', { class: 'plan' },
+      ...(b.plan || []).map(p => el('div', {}, el('b', {}, p.group + ' (' + p.count + ')'), ' ', p.how, p.why ? el('small', {}, p.why) : null)),
+      b.unread && b.unread.count ? el('div', {}, el('b', {}, 'Without readable text'), el('small', {}, b.unread.names.join(', ') + (b.unread.count > b.unread.names.length ? ' and more' : '') + '. Scanned pages have none.')) : null,
+      el('div', {}, el('b', {}, 'Search'), ' ', b.meaning ? 'Words and meaning, ' + b.meaning : 'Words'),
+      el('div', { class: 'line' }, el('button', { class: 'btn', onclick: () => { openBase(b); knowledge(state); } }, 'Change'), el('button', { class: 'btn', disabled: !!b.doing, onclick: () => send('baseRebuild', b.id) }, 'Index again'), el('button', { class: 'btn red', onclick: () => send('baseRemove', b.id) }, 'Remove'))) : null;
+    return el('div', {}, el('div', { class: 'row' }, el('div', { class: 'what' }, el('b', {}, b.name), el('small', {}, b.path), el('small', {}, facts), b.problem ? el('small', { class: 'bad' }, b.problem) : null),
+      el('button', { class: 'btn', onclick: () => { for (const o of state.knowledge.bases) if (o.chosen !== (o.id === b.id)) send('baseChoose', o.id, { on: o.id === b.id }); go('home'); } }, 'Talk to it'),
+      el('button', { class: 'btn', 'aria-expanded': open, onclick: () => { showing = open ? null : b.id; knowledge(state); } }, open ? 'Close' : 'Details')), plan);
+  }));
+  if (!s.knowledge.bases.length) $('bases').append(el('div', { class: 'row' }, el('div', { class: 'what' }, el('small', {}, 'None yet. Add a folder, such as your contracts, notes or manuals.'))));
+}
+
 // Skills
 let editing = null, saving = false, reading = null;
 function edit(skill) {
@@ -650,7 +754,7 @@ addEventListener('keydown', e => {
 let toast;
 function show(s) {
   state = s;
-  home(s); models(s); instructions(s); skills(s); voice(s); safety(s); usage(s); settings(s);
+  home(s); models(s); instructions(s); knowledge(s); skills(s); voice(s); safety(s); usage(s); settings(s);
   if (s.notice && s.notice.about === 'busy') {
     $('toast').textContent = s.notice.text; $('toast').hidden = false;
     clearTimeout(toast); toast = setTimeout(() => { $('toast').hidden = true; send('seen'); }, 5000);

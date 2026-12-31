@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_FORCESHOWHIDDEN, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_FORCESHOWHIDDEN, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::{WebContext, WebView, WebViewBuilder};
 
@@ -152,18 +152,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     DefWindowProcW(hwnd, message, wp, lp)
 }
 
-/// Asks the user for a folder. Waits for the answer.
-pub fn pick_folder(ui: &Ui) -> Option<PathBuf> {
-    unsafe {
-        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        ask.SetOptions(ask.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_FORCESHOWHIDDEN).ok()?;
+/// Asks the user for a folder, or several. Waits for the answer.
+pub fn pick_folders(ui: &Ui, several: bool) -> Vec<PathBuf> {
+    let pick = || unsafe {
+        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let more = if several { FOS_ALLOWMULTISELECT } else { FOS_FORCESHOWHIDDEN };
+        ask.SetOptions(ask.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | more)?;
         // This fails if the user closes it, too.
-        ask.Show(ui.console().window().map(|w| w.hwnd)).ok()?;
-        let path = ask.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let text = path.to_string();
-        CoTaskMemFree(Some(path.0 as *const _));
-        text.ok().map(PathBuf::from)
-    }
+        ask.Show(ui.console().window().map(|w| w.hwnd))?;
+        let chosen = ask.GetResults()?;
+        let mut paths = vec![];
+        for n in 0..chosen.GetCount()? {
+            let path = chosen.GetItemAt(n)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            paths.extend(path.to_string().map(PathBuf::from));
+            CoTaskMemFree(Some(path.0 as *const _));
+        }
+        windows::core::Result::Ok(paths)
+    };
+    pick().unwrap_or_default()
 }
 
 /// Windows has no permissions to grant.

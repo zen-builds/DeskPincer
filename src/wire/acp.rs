@@ -11,14 +11,14 @@ use std::process::Command;
 
 /// Gemini CLI goes on without a policy it cannot read, so change this only with a test against the real
 /// program. The full names matter: rules with `mcpName` do not match when a tool is called.
-const GEMINI_POLICY: &str = r#"# Written by DeskPincer, which gives Gemini CLI only its own three tools.
+const GEMINI_POLICY: &str = r#"# Written by DeskPincer, which gives Gemini CLI only its own tools.
 [[rule]]
 toolName = "*"
 decision = "deny"
 priority = 10
 
 [[rule]]
-toolName = ["mcp_desk_look", "mcp_desk_act", "mcp_desk_point"]
+toolName = ["mcp_desk_look", "mcp_desk_act", "mcp_desk_point", "mcp_desk_knowledge"]
 decision = "allow"
 priority = 900
 "#;
@@ -32,7 +32,7 @@ fn antigravity_agent(folder: &Path, prompt: &str) -> String {
     // JSON strings are YAML strings too.
     let marks: String = marks.iter().map(|m| format!("  - {}\n", json!(m))).collect();
     format!(
-        "---\nname: {MARK}\ndescription: Written by DeskPincer, which gives Antigravity only its own three tools.\n\
+        "---\nname: {MARK}\ndescription: Written by DeskPincer, which gives Antigravity only its own tools.\n\
         tools: []\nexcludeDefaultComponents: true\ninheritMcp: false\nmainAgent: true\nsubagent: false\nskills:\n{marks}---\n\n\
         # System Prompt\n{prompt}\n"
     )
@@ -77,7 +77,7 @@ pub fn prepare(provider: Provider, command: &mut Command, mut setup: Setup) -> R
         Provider::Copilot => {
             command
                 .args(["--acp", "--no-auto-update", "--disable-builtin-mcps", "--no-custom-instructions"])
-                .args(["--available-tools=desk-look,desk-act,desk-point", "--allow-tool=desk"])
+                .args(["--available-tools=desk-look,desk-act,desk-point,desk-knowledge", "--allow-tool=desk"])
                 .env("COPILOT_PLUGIN_DIR_ONLY", "true")
                 .env_remove("COPILOT_ALLOW_ALL");
             preface = Some(setup.prompt.clone());
@@ -413,7 +413,7 @@ impl Wire for Acp {
                 self.held = update["availableCommands"].as_array().into_iter().flatten().any(|c| c["name"] == MARK);
                 if !self.held {
                     let name = self.provider.name();
-                    return vec![Signal::Fatal(format!("I stopped {name}, because it did not start with only DeskPincer's three tools. Its version may be too new or too old for DeskPincer."))];
+                    return vec![Signal::Fatal(format!("I stopped {name}, because it did not start with only DeskPincer's tools. Its version may be too new or too old for DeskPincer."))];
                 }
                 self.next_turn()
             }

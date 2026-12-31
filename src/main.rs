@@ -9,6 +9,7 @@ mod desktop;
 mod geom;
 mod guard;
 mod history;
+mod knowledge;
 mod markdown;
 mod mcp;
 mod provider;
@@ -59,6 +60,7 @@ fn main() -> anyhow::Result<()> {
     match args.get(1).map(String::as_str) {
         Some("mcp-bridge") => mcp::bridge(args.get(2).map(String::as_str).unwrap_or("")),
         Some("api-helper") => api::helper(args.get(2).map(String::as_str).unwrap_or("")),
+        Some("pdf-text") => knowledge::read::pdf_helper(),
         Some("finish-update") => update::finish(&args[2..]),
         // For debugging: run one tool from a terminal, e.g. `deskpincer tool look '{}'`.
         // There is nobody to ask here, so anything that needs a yes is refused.
@@ -125,7 +127,10 @@ fn app(opening: update::Opening) -> anyhow::Result<()> {
     let permission_note = platform::permissions::prepare_build().err().map(|e| format!("Could not reset DeskPincer's permissions after this update: {e:#}"));
     let agent = agent::Agent::new(ctl.clone(), settings.clone(), socket.clone());
     let desk = Arc::new(desktop::Desktop::new(ctl.clone()));
+    let desk = Arc::new(knowledge::WithKnowledge { desk, knowledge: agent.knowledge.clone(), ctl: ctl.clone() });
     mcp::serve(&socket, Arc::new(agent::Relay { tools: desk, agent: agent.clone() }), agent.pid.clone())?;
+
+    agent.knowledge.follow();
 
     let stopper = agent.clone();
     hooks::watch(ctl.clone(), move |why| stopper.stop(why));

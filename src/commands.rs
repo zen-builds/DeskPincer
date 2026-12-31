@@ -19,6 +19,7 @@ pub enum What {
     Model,
     Provider,
     Skill,
+    Knowledge,
     Voice,
     Low,
     Update,
@@ -39,7 +40,7 @@ const fn known(what: What, name: &'static str, also: &'static [&'static str], ta
     Known { what, name, also, takes, about }
 }
 
-const KNOWN: [Known; 13] = [
+const KNOWN: [Known; 14] = [
     known(What::Panel, "panel", &["settings"], None, "Open the control panel"),
     known(What::Clear, "clear", &["new"], None, "Start a new conversation"),
     known(What::Stop, "stop", &[], None, "Stop the work, like Esc"),
@@ -48,6 +49,7 @@ const KNOWN: [Known; 13] = [
     known(What::Model, "model", &["models"], Some("name"), "Use another model, or list them"),
     known(What::Provider, "provider", &["providers"], Some("name"), "Use another provider, or list them"),
     known(What::Skill, "skill", &["skills"], Some("name"), "Do a task you saved, or list them"),
+    known(What::Knowledge, "knowledge", &["kb"], Some("folder"), "Talk to other folders, all or off, or list them"),
     known(What::Voice, "voice", &["mic"], None, "Turn the microphone on or off"),
     known(What::Low, "low", &[], None, "Turn low token usage on or off"),
     known(What::Update, "update", &[], None, "Look for a new version"),
@@ -102,7 +104,7 @@ fn list(commands: &[&Known]) -> String {
 
 /// Whether it changes how the AI works. As in the control panel, that waits until the work is done.
 fn is_change(what: What) -> bool {
-    matches!(what, What::Model | What::Provider | What::Low | What::Update)
+    matches!(what, What::Model | What::Provider | What::Knowledge | What::Low | What::Update)
 }
 
 /// Whether it leaves the control panel open when it was typed there.
@@ -142,6 +144,11 @@ pub fn run(ui: &Ui, command: Command) {
             }
             Err(why) => ui.explain(why),
         },
+        What::Knowledge => {
+            ui.explain(talk.agent.knowledge.choose_named(&rest));
+            // The text field says whom the user talks to.
+            ui.show_voice();
+        }
         What::Voice => talk::press(ui),
         What::Low => {
             let on = !ctl.low_tokens.load(SeqCst);

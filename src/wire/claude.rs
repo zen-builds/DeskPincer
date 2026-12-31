@@ -86,7 +86,7 @@ pub fn prepare(command: &mut Command, setup: &Setup) -> Claude {
     let mcp = json!({"mcpServers": {"desk": {"command": text_of(&setup.bridge), "args": ["mcp-bridge", text_of(&setup.socket)]}}});
     command
         .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
-        // No shell, no file access, none of the user's plugins or hooks: only our three tools.
+        // No shell, no file access, none of the user's plugins or hooks: only our tools.
         .args(["--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands"])
         .args(["--allowedTools", "mcp__desk", "--permission-mode", "dontAsk", "--no-session-persistence"])
         .args(["--model", &model, "--effort", &setup.effort, "--system-prompt", &setup.prompt])

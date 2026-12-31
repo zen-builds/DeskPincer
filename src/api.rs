@@ -3,13 +3,13 @@
 //!
 //! It runs as a process of its own, `deskpincer api-helper <socket>`, that `agent.rs` starts, stops and
 //! listens to like any other provider. So it reaches the desktop the same way, through `mcp.rs`, and has
-//! nothing but the three tools it finds there. The key comes with the first message, over a pipe, because
+//! nothing but the tools it finds there. The key comes with the first message, over a pipe, because
 //! other programs can read a process's arguments and environment.
 
 mod dialect;
 mod http;
 
-pub use http::{check_key, list_models, ollama_answers, tidy_address, Model, Trouble};
+pub use http::{check_key, embed, list_embedders, list_models, ollama_answers, tidy_address, Model, Trouble};
 
 use crate::process::UnixStream;
 use crate::provider::Provider;
@@ -168,7 +168,7 @@ impl Runner {
     fn run(&mut self, call: &Call) -> Outcome {
         let failed = |text: String| Outcome { id: call.id.clone(), name: call.name.clone(), text, pictures: vec![], failed: true };
         if !TOOLS.contains(&call.name.as_str()) {
-            return failed(format!("There is no tool called {:?}. You have look, act and point.", call.name));
+            return failed(format!("There is no tool called {:?}. You have {}.", call.name, self.tools.iter().filter_map(|t| t["name"].as_str()).collect::<Vec<_>>().join(", ")));
         }
         let args = match &call.args {
             Ok(args) => args,
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(asked[0].1["options"]["num_ctx"], json!(8192));
         let sent = asked[1].1["messages"].as_array().unwrap();
         assert_eq!(sent[3], json!({"role": "tool", "tool_name": "look", "content": "look: PELICAN"}));
-        assert!(sent[4]["content"].as_str().unwrap().contains("no tool called"), "only our three tools can run");
+        assert!(sent[4]["content"].as_str().unwrap().contains("no tool called"), "only our tools can run");
         assert_eq!(sent[5]["images"], json!(["AAAA"]));
         let said = said.lock().unwrap();
         assert!(said.contains(&json!({"type": "say", "text": "PELICAN"})));

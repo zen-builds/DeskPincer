@@ -20,7 +20,9 @@ use crate::usage::{self, Usage};
 use crate::{agent, apps, mic, process, secrets, speech, trust, update, voice};
 use serde_json::{json, Value};
 use std::cell::{OnceCell, RefCell};
-use std::sync::atomic::Ordering::SeqCst;
+use crate::knowledge::chunk::Rule;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 const PAGE: &str = include_str!("console.html");
 const EFFORTS: [&str; 3] = ["low", "medium", "high"];
@@ -39,6 +41,8 @@ struct Shown {
     /// How the last change went: what it was about, whether it worked, and what to say.
     notice: Option<(String, bool, String)>,
     connecting: Option<Provider>,
+    /// Folders the user picked, until they say how to index them.
+    adding: Vec<PathBuf>,
 }
 
 #[derive(Default)]
@@ -98,10 +102,12 @@ pub fn open(ui: &Ui) {
     {
         let mut s = console.shown.borrow_mut();
         s.inputs = mic::inputs();
+        s.adding.clear();
         s.notice = None;
     }
     ui.talk().agent.look_for_providers();
     ui.talk().agent.get_ready();
+    ui.talk().agent.knowledge.look_for_embedders();
     if let Some(w) = console.window.get() {
         w.show();
     }
@@ -111,6 +117,21 @@ pub fn open(ui: &Ui) {
 pub fn hide(ui: &Ui) {
     if let Some(w) = ui.console().window.get() {
         w.hide();
+    }
+}
+
+/// The user is talking to their documents in the control panel, so it stayed open.
+static CHATTING: AtomicBool = AtomicBool::new(false);
+
+/// Closes the control panel if it only stayed open for that, because the AI needs the screen now.
+pub fn make_way() {
+    if CHATTING.swap(false, SeqCst) {
+        on_ui(|ui| {
+            hide(ui);
+            ui.appear();
+            ui.let_go();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
     }
 }
 
@@ -207,6 +228,7 @@ fn state(ui: &Ui) -> Value {
         "effort": settings.effort, "lowTokens": ctl.low_tokens.load(SeqCst), "context": settings.ollama_context,
         "prompt": settings.system_prompt.filter(|p| !p.trim().is_empty()), "usualPrompt": agent::usual_prompt(), "instructions": settings.instructions,
         "skills": skills(),
+        "knowledge": talk.agent.knowledge.state(), "adding": s.adding,
         "voice": {
             "models": voice::MODELS.iter().map(|m| json!({"id": m.id, "title": m.title(), "installed": m.installed()})).collect::<Vec<_>>(),
             "model": settings.voice_model, "on": talk.is_on(), "progress": talk.progress(false),
@@ -257,7 +279,10 @@ fn obey(ui: &Ui, message: &str) {
         "seen" => console.shown.borrow_mut().notice = None,
         "send" if !value.trim().is_empty() => {
             let command = commands::parse(value);
-            if !command.as_ref().is_some_and(commands::stays) {
+            // Talking to documents needs no screen. If the AI does want it, see `make_way`.
+            let chat = command.is_none() && !talk.agent.knowledge.chosen_names().is_empty();
+            CHATTING.store(chat, SeqCst);
+            if !chat && !command.as_ref().is_some_and(commands::stays) {
                 // The AI needs the screen, and the small panel shows how it goes.
                 hide(ui);
                 ui.appear();
@@ -265,7 +290,10 @@ fn obey(ui: &Ui, message: &str) {
             }
             return match command {
                 Some(c) => commands::run(ui, c),
-                None => ui.send(value.trim().into()),
+                None => {
+                    ui.send(value.trim().into());
+                    refresh(ui);
+                }
             };
         }
         "stop" => talk.agent.stop("Stopped."),
@@ -315,6 +343,62 @@ fn obey(ui: &Ui, message: &str) {
             }
             Err(why) => console.tell(command, false, why),
         },
+        "baseAdd" => {
+            let picked = system::pick_folders(ui, true);
+            // Work may have begun while that was open, and then the choice may not be the user's.
+            if ctl.busy.load(SeqCst) {
+                console.tell("knowledge", false, "I began to work in the meantime, so nothing was added. Try again when I am done.");
+                return refresh(ui);
+            }
+            let (good, bad): (Vec<_>, Vec<_>) = picked.into_iter().map(|p| talk.agent.knowledge.check(&p).map(|_| p)).partition(Result::is_ok);
+            let mut s = console.shown.borrow_mut();
+            s.adding = good.into_iter().flatten().collect();
+            s.notice = bad.into_iter().find_map(Result::err).map(|e| ("knowledge".into(), false, e.to_string()));
+        }
+        "baseCancel" => console.shown.borrow_mut().adding.clear(),
+        "baseSave" => {
+            let rule = m["rule"].as_object().map(|_| {
+                let number = |key: &str| m["rule"][key].as_u64().unwrap_or(0) as usize;
+                serde_json::from_value(m["rule"]["split"].clone()).map(|split| Rule::new(split, number("size"), number("overlap")))
+            });
+            let rule = match rule.transpose() {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            let meaning = m["meaning"].as_str().filter(|n| !n.is_empty()).map(String::from);
+            let knowledge = &talk.agent.knowledge;
+            if value.is_empty() {
+                let first = knowledge.bases().is_empty();
+                let folders = std::mem::take(&mut console.shown.borrow_mut().adding);
+                if let Some(e) = folders.iter().filter_map(|f| knowledge.add(f, rule.clone(), meaning.clone()).err()).next() {
+                    console.tell("knowledge", false, format!("{e:#}"));
+                }
+                // The AI only hears about the tool when it starts.
+                if first {
+                    talk.agent.reset();
+                }
+                ui.show_voice();
+            } else if let Err(e) = knowledge.set(value, rule, meaning) {
+                console.tell("knowledge", false, format!("{e:#}"));
+            }
+        }
+        "baseRebuild" => talk.agent.knowledge.sync(value, true),
+        "baseChoose" => {
+            if let Err(e) = talk.agent.knowledge.choose(value, m["on"] == json!(true)) {
+                console.tell("busy", false, format!("The settings could not be saved: {e}"));
+            }
+            ui.show_voice();
+        }
+        "baseRemove" => {
+            match talk.agent.knowledge.remove(value) {
+                Ok(()) => console.tell("knowledge", true, "Removed, with everything I had read in it. The folder itself is as it was."),
+                Err(e) => console.tell("knowledge", false, format!("{e:#}")),
+            }
+            if talk.agent.knowledge.bases().is_empty() {
+                talk.agent.reset();
+            }
+            ui.show_voice();
+        }
         "skillInstall" | "skillSave" | "skillAdd" | "skillRemove" => {
             if let Some(done) = change_skill(ui, command, value, &m) {
                 match done {
@@ -405,7 +489,7 @@ fn change_skill(ui: &Ui, command: &str, value: &str, m: &Value) -> Option<anyhow
             shelf.save(text("was"), value, text("about"), text("steps")).map(|s| format!("Saved. {}", ready(s)))
         }
         "skillAdd" => {
-            let from = system::pick_folder(ui)?;
+            let from = system::pick_folders(ui, false).into_iter().next()?;
             meanwhile().unwrap_or_else(|| shelf.add(&from).map(|s| format!("Added. {}", ready(s))))
         }
         _ => {
@@ -515,7 +599,7 @@ mod tests {
 
     #[test]
     fn the_ai_cannot_change_how_it_works() {
-        for c in ["provider", "model", "connect", "forget", "takeover", "shortcut", "autoUpdate", "systemPrompt", "instructions", "skillInstall", "skillSave", "skillAdd", "skillRemove", "something new"] {
+        for c in ["provider", "model", "connect", "forget", "takeover", "shortcut", "autoUpdate", "systemPrompt", "instructions", "skillInstall", "skillSave", "skillAdd", "skillRemove", "baseAdd", "baseSave", "baseChoose", "baseRemove", "something new"] {
             assert!(is_change(c), "{c}");
         }
         assert!(!is_change("stop") && !is_change("send"));

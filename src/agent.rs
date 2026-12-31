@@ -4,14 +4,15 @@
 //! Signing in is entirely the provider's business. This app never sees a token.
 
 use crate::control::{Control, Event};
-use crate::mcp::Tools;
+use crate::knowledge::{chunk, Knowledge};
+use crate::mcp::{self, Tools};
 use crate::process::{agent_command, Leash};
 use crate::provider::{self, Provider};
 use crate::settings::Settings;
 use crate::tree::clip;
 use crate::usage::Usage;
 use crate::wire::{self, Setup, Signal, Wire};
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -19,7 +20,7 @@ use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PROMPT: &str = "\
 You are DeskPincer and operate the user's {computer} for them with three tools: look, act and point.
@@ -50,6 +51,11 @@ Replies appear in a small panel: one to three short sentences with what you did 
 
 const LOW: &str = "\n\nThe user is saving tokens: say nothing between steps, look and take screenshots only when you cannot go on without, answer in one or two sentences, and skip offers.";
 
+/// For users with knowledge bases.
+const KNOWLEDGE: &str = "\n\nYou have a fourth tool: knowledge searches folders of the user's. When a message ends with [Knowledge: …], answer from the documents in those folders: search first, \
+again with other words if that turns up too little, and leave the screen alone unless the user asks for something there. Such an answer may be as long as it needs. Name the document, and the page if there is one, for \
+what you take from it, and say so if the documents do not answer the question instead of guessing.";
+
 /// Our own system prompt, which the user can replace in the control panel.
 pub fn usual_prompt() -> String {
     if cfg!(windows) {
@@ -64,6 +70,9 @@ pub fn usual_prompt() -> String {
 pub fn prompt(settings: &Settings) -> String {
     let own = settings.system_prompt.as_deref().map(str::trim).filter(|p| !p.is_empty());
     let mut text = own.map_or_else(usual_prompt, Into::into);
+    if !settings.knowledge.is_empty() {
+        text += KNOWLEDGE;
+    }
     if settings.low_tokens {
         text += LOW;
     }
@@ -124,6 +133,9 @@ struct State {
 }
 
 pub struct Agent {
+    pub knowledge: Arc<Knowledge>,
+    /// For a question of our own, which has nothing to do with what the user is doing.
+    aside: bool,
     ctl: Arc<Control>,
     settings: Arc<Mutex<Settings>>,
     socket: PathBuf,
@@ -137,6 +149,50 @@ pub struct Agent {
     usage: Mutex<Usage>,
     /// Told when the provider took a message in the middle of its work.
     taken: Mutex<Option<Sender<()>>>,
+}
+
+/// For a question that needs no tool. Some services refuse an empty list.
+struct NoTools;
+
+impl Tools for NoTools {
+    fn list(&self) -> Value {
+        json!([{"name": "look", "description": "Not needed here", "inputSchema": {"type": "object", "properties": {}}}])
+    }
+
+    fn call(&self, _: &str, _: Value) -> Value {
+        json!({"content": [{"type": "text", "text": "There is nothing to see. Answer in text."}]})
+    }
+}
+
+/// Asks the user's provider one thing, apart from the conversation. Takes a while, and uses its tokens.
+pub fn ask_aside(settings: &Settings, prompt: &str, question: String) -> Result<String> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let (tx, rx) = channel();
+    let ctl = Arc::new(Control::new(move |e| {
+        let _ = match e {
+            Event::Reply(text) => tx.send(Ok(Some(text))),
+            Event::Idle => tx.send(Ok(None)),
+            Event::Problem(why) => tx.send(Err(why)),
+            _ => Ok(()),
+        };
+    }));
+    let settings = Settings { system_prompt: Some(prompt.into()), instructions: String::new(), knowledge: vec![], low_tokens: false, effort: "low".into(), ..settings.clone() };
+    let socket = std::env::temp_dir().join(format!("deskpincer-{}-{}.sock", std::process::id(), COUNT.fetch_add(1, SeqCst)));
+    let agent = Arc::new(Agent { aside: true, ..Agent::with(ctl, Arc::new(Mutex::new(settings)), socket.clone()) });
+    mcp::serve(&socket, Arc::new(NoTools), agent.pid.clone())?;
+    agent.send(question);
+    let end = Instant::now() + Duration::from_secs(150);
+    let mut said = String::new();
+    let answer = loop {
+        match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(Ok(Some(text))) => said += &text,
+            Ok(Ok(None)) => break Ok(said),
+            Ok(Err(why)) => break Err(anyhow!(why)),
+            Err(_) => break Err(anyhow!("it took too long")),
+        }
+    };
+    agent.shut_down();
+    answer
 }
 
 /// The tools for the provider that `Agent` runs. Pictures go another way where the provider needs that.
@@ -164,7 +220,13 @@ impl Tools for Relay {
 
 impl Agent {
     pub fn new(ctl: Arc<Control>, settings: Arc<Mutex<Settings>>, socket: PathBuf) -> Arc<Self> {
-        Arc::new(Agent { ctl, settings, socket, pid: Arc::new(AtomicU32::new(0)), state: Mutex::default(), waiting: Mutex::default(), usage: Mutex::default(), taken: Mutex::default() })
+        Arc::new(Self::with(ctl, settings, socket))
+    }
+
+    fn with(ctl: Arc<Control>, settings: Arc<Mutex<Settings>>, socket: PathBuf) -> Self {
+        let ask = |settings: &Settings, question| ask_aside(settings, chunk::PLANNER, question);
+        let knowledge = Arc::new(Knowledge::new(settings.clone(), ask, || crate::ui::on_ui(|ui| crate::console::refresh(ui))));
+        Agent { knowledge, aside: false, ctl, settings, socket, pid: Arc::new(AtomicU32::new(0)), state: Mutex::default(), waiting: Mutex::default(), usage: Mutex::default(), taken: Mutex::default() }
     }
 
     /// Looks for the installed providers and tells the menu. Returns the one to use, and where it is.
@@ -341,7 +403,7 @@ impl Agent {
     }
 
     pub fn send(self: &Arc<Self>, text: String) {
-        let text = crate::skills::expand(text);
+        let text = if self.aside { text } else { crate::skills::expand(text) + &self.knowledge.note() };
         {
             let mut waiting = self.waiting.lock().unwrap();
             waiting.push(text);
@@ -375,7 +437,7 @@ impl Agent {
         }
         // Before anything slow, while the user is still where they asked. In the middle of a task, the front
         // window is the one the AI works in, which it knows.
-        let place = if self.ctl.busy.load(SeqCst) { None } else { place() };
+        let place = if self.aside || self.ctl.busy.load(SeqCst) { None } else { place() };
         if state.session.is_none() {
             let (provider, path) = self.find();
             self.start(state, provider, path.with_context(|| provider.missing())?)?;
@@ -582,7 +644,6 @@ impl Agent {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Instant;
 
     /// Stands in for Claude Code: logs what it is sent, and takes a moment to confirm an interrupt.
     const FAKE: &str = r#"#!/bin/sh
@@ -729,6 +790,22 @@ done
         agent.send("Now call look and reply with only the secret word.".into());
         wait("reply PELICAN");
         agent.shut_down();
+    }
+
+    /// The provider is the one in DESKPINCER_TEST_PROVIDER, and DESKPINCER_TEST_BRIDGE the app itself.
+    #[test]
+    #[ignore = "needs a provider that is installed and signed in"]
+    fn a_real_provider_plans_how_to_split() {
+        let provider = Provider::from_id(&std::env::var("DESKPINCER_TEST_PROVIDER").unwrap()).unwrap();
+        let mut settings = Settings { provider: Some(provider.id().into()), ..Default::default() };
+        if let Ok(model) = std::env::var("DESKPINCER_TEST_MODEL") {
+            settings.set_model(provider, &model);
+        }
+        let groups = [("txt conversation", "Anna: Can you send the invoice?\nBen: Yes, tomorrow."), ("pdf sections", "2.1 Deposit\nThe deposit is two months of rent.\n2.2 Notice\nThree months.")];
+        let groups = groups.map(|(g, s)| (g.to_string(), vec![s.to_string()])).into();
+        let said = ask_aside(&settings, chunk::PLANNER, chunk::question(&groups)).unwrap();
+        println!("{said}");
+        assert_eq!(chunk::answer(&said, &groups).len(), 2);
     }
 
     /// The provider's helper must count as a descendant of the process we started. Here

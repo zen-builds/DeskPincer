@@ -905,7 +905,7 @@ impl Ui {
             Event::Failed(_) => {}
             Event::Idle => {
                 view.status = None;
-                raise = !view.reply.is_empty() && !self.is_visible();
+                raise = !view.reply.is_empty() && !self.is_visible() && !self.console.is_visible();
             }
             Event::Stopped(why) => {
                 view.status = None;
