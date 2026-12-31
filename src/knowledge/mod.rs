@@ -667,9 +667,9 @@ impl Knowledge {
         number.checked_sub(1).and_then(|n| all.get(n).cloned().flatten()).ok_or_else(|| anyhow!("I no longer have this source. Its folder may have been removed, or the AI named one that does not exist."))
     }
 
-    /// Has every citation in a reply name its document. Those that lead nowhere become plain text.
-    pub fn name_sources(&self, reply: &str) -> String {
-        crate::markdown::each_source(reply, |text, number, citation| self.source(number).map_or_else(|_| text.into(), |s| s.named(text, citation)))
+    /// Puts the citations of a reply in a list at its end.
+    pub fn gather_sources(&self, reply: &str) -> String {
+        source::gather(reply, |number| self.source(number).ok())
     }
 
     fn read_on(&self, bases: &[Base], all: &[Arc<Index>], file: &str, part: usize, most: usize) -> Result<String> {
@@ -836,7 +836,7 @@ mod tests {
 
         // The same passage has the same number, and it leads to the document.
         assert!(r.find("deposit").contains("(source:1)"));
-        assert_eq!(r.know.name_sources("It is [two months](source:1), not [three](source:42)."), "It is two months [lease.txt](source:1), not three.");
+        assert_eq!(r.know.gather_sources("Two months [lease.txt](source:1)."), "Two months.\n\n---\n\n**Sources**\n\n- [lease\\.txt](source:1)");
         let source = r.know.source(1).unwrap();
         assert!(source.path == r.docs.join("lease.txt") && source::view(&source, "two months")["text"].to_string().contains(r#"["two months",2]"#));
 
@@ -982,7 +982,7 @@ mod tests {
             }
         }
         agent.shut_down();
-        assert!(all.contains("working Searching") && all.contains("4,321") && all.contains("lease.txt"), "{all}");
+        assert!(all.contains("working Searching") && all.contains("4,321") && all.contains(r"- [lease\.txt](source:"), "{all}");
         // The citation leads to the very words.
         let link = crate::markdown::parse(&all).into_iter().flat_map(|b| b.spans).find_map(|s| crate::markdown::source(&s.link?)).expect("a citation");
         let view = source::view(&r.know.source(link.0).unwrap(), &link.1);

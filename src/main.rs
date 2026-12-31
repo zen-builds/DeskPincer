@@ -135,7 +135,7 @@ fn app(opening: update::Opening) -> anyhow::Result<()> {
     agent.knowledge.follow();
 
     let stopper = agent.clone();
-    hooks::watch(ctl.clone(), move |why| stopper.stop(why));
+    hooks::watch(ctl.clone(), move |why| if why == takeover::HIDE { ui::on_ui(console::dismiss) } else { stopper.stop(why) });
 
     let mut notes: Vec<String> = settings_note.into_iter().collect();
     #[cfg(target_os = "macos")]

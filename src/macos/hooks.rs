@@ -7,18 +7,35 @@ use core_foundation::runloop::{kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFR
 use core_graphics::event::*;
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How often to make sure that we still hear the keyboard.
+const CHECK: Duration = Duration::from_secs(2);
 
 /// Runs for the life of the app. `stop` gets the reason to show.
 pub fn watch(ctl: Arc<Control>, stop: impl Fn(&str) + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
+    // The system waits for the tap, so the stopping itself happens elsewhere.
+    std::thread::spawn(move || {
+        while let Ok(why) = rx.recv() {
+            stop(why);
+        }
+    });
     std::thread::spawn(move || loop {
+        // Without Accessibility access macOS may still hand out a tap, but a deaf one: it leaves out the keys,
+        // for as long as the tap lives.
+        if !super::ax::trusted() {
+            std::thread::sleep(CHECK);
+            continue;
+        }
         let hands = RefCell::new(Hands::default());
         let ctl = ctl.clone();
-        let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
+        let tx = tx.clone();
         let tap = CGEventTap::new(
             CGEventTapLocation::Session,
             CGEventTapPlacement::HeadInsertEventTap,
-            CGEventTapOptions::ListenOnly,
+            // One that only listens would need Input Monitoring too. This one lets everything through all the same.
+            CGEventTapOptions::Default,
             vec![CGEventType::MouseMoved, CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::LeftMouseDragged, CGEventType::KeyDown],
             // The callback only ever runs on this thread's run loop.
             SendOnly(move |kind: CGEventType, event: &CGEvent| {
@@ -28,23 +45,47 @@ pub fn watch(ctl: Arc<Control>, stop: impl Fn(&str) + Send + 'static) {
             })
             .into_callback(),
         );
-        // Without Accessibility access the tap cannot exist yet; try again until it does.
         let Ok(tap) = tap else {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(CHECK);
             continue;
         };
         let source = tap.mach_port().create_runloop_source(0).expect("run loop source");
         CFRunLoop::get_current().add_source(&source, unsafe { kCFRunLoopCommonModes });
         tap.enable();
+        let mut checked = Instant::now();
         loop {
-            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(500), true);
-            while let Ok(why) = rx.try_recv() {
-                stop(why);
-            }
+            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(500), false);
             // macOS switches a tap off if it was ever slow; turning it on again is harmless.
             tap.enable();
+            if checked.elapsed() > CHECK {
+                checked = Instant::now();
+                if !hears_keys() {
+                    // Such as after the permission was taken away and given back. Only a new one hears again.
+                    break;
+                }
+            }
         }
+        CFRunLoop::get_current().remove_source(&source, unsafe { kCFRunLoopCommonModes });
+        drop(tap);
+        std::thread::sleep(CHECK);
     });
+}
+
+/// Whether macOS really gives this process the keys, which only its own list tells.
+fn hears_keys() -> bool {
+    use objc2_core_graphics::{CGError, CGEventTapInformation, CGGetEventTapList};
+    let mut count = 0;
+    if unsafe { CGGetEventTapList(0, std::ptr::null_mut(), &mut count) } != CGError::Success {
+        return true;
+    }
+    // Room for some that appear in between.
+    let mut taps: Vec<CGEventTapInformation> = Vec::with_capacity(count as usize + 8);
+    if unsafe { CGGetEventTapList(taps.capacity() as u32, taps.as_mut_ptr(), &mut count) } != CGError::Success {
+        return true;
+    }
+    unsafe { taps.set_len((count as usize).min(taps.capacity())) };
+    let me = std::process::id() as i32;
+    taps.iter().any(|t| t.tappingProcess == me && t.enabled && t.eventsOfInterest & (1 << CGEventType::KeyDown as u64) != 0)
 }
 
 struct SendOnly<F>(F);

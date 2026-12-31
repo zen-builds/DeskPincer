@@ -1,6 +1,6 @@
 ---
 name: side-by-side
-description: Puts two windows next to each other, such as “/skill side-by-side Notes and Safari”
+description: Puts two windows next to each other, such as “/side-by-side Notes and Safari”
 ---
 Arrange two windows side by side on the display.
 

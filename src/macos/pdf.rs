@@ -86,6 +86,8 @@ pub fn page(bytes: &[u8], ask: &Value) -> Result<Value> {
         let cited = |p: &Page| pieces(quote).into_iter().flat_map(|w| p.find(w)).collect::<Vec<_>>();
         let exact = pages.iter().map(|p| (p, cited(&p.1))).find(|(_, marks)| !marks.is_empty());
         let is_cited = exact.is_some();
+        // They may be spread over the pages of the passage.
+        let whole = pieces(quote).into_iter().all(|w| pages.iter().any(|p| !p.1.find(w).is_empty()));
         let (at, soft, strong) = match exact {
             // On the wrong page of the passage, the same words could mean something else.
             Some((p, strong)) => (p, around(&p.1), strong),
@@ -97,7 +99,7 @@ pub fn page(bytes: &[u8], ask: &Value) -> Result<Value> {
         let (n, page) = at;
         let size = page.size();
         Ok(json!({
-            "page": n + 1, "pages": unsafe { document.pageCount() }, "cited": is_cited, "shape": size.width / size.height,
+            "page": n + 1, "pages": unsafe { document.pageCount() }, "cited": is_cited, "whole": whole, "shape": size.width / size.height,
             "soft": soft, "strong": strong, "png": STANDARD.encode(page.png()?),
         }))
     })

@@ -53,9 +53,9 @@ const LOW: &str = "\n\nThe user is saving tokens: say nothing between steps, loo
 
 /// For users with knowledge bases.
 const KNOWLEDGE: &str = "\n\nYou have a fourth tool: knowledge searches folders of the user's. When a message ends with [Knowledge: …], answer from the documents in those folders: search first, \
-again with other words if that turns up too little, and leave the screen alone unless the user asks for something there. Such an answer may be as long as it needs. Right after \
-each thing you take from a passage, cite it with its link as given, and in quotation marks the few words there that say it, copied exactly: [lease.pdf, page 2](source:7 \"two months of rent\"). \
-The user can click that to see them in the document. Say so if the documents do not answer the question instead of guessing.";
+again with other words if that turns up too little, and leave the screen alone unless the user asks for something there. Such an answer may be as long as it needs. Leave files, pages and \
+links out of the text itself. After its end, cite each passage you used once, one per line and without a heading, with its link as given and in quotation marks the few words there that say it, \
+copied exactly, several parted by …: [lease.pdf, page 2](source:7 \"two months of rent … within six weeks\"). The user can click that to see them in the document. Say so if the documents do not answer the question instead of guessing.";
 
 /// Our own system prompt, which the user can replace in the control panel.
 pub fn usual_prompt() -> String {
@@ -414,6 +414,7 @@ impl Agent {
         {
             let mut waiting = self.waiting.lock().unwrap();
             waiting.push(text);
+            self.ctl.waiting.store(true, SeqCst);
             if self.ctl.busy.load(SeqCst) {
                 self.ctl.interrupted.store(true, SeqCst);
             }
@@ -433,6 +434,7 @@ impl Agent {
     fn deliver(self: &Arc<Self>, state: &mut State) {
         if let Err(e) = self.try_deliver(state) {
             self.waiting.lock().unwrap().clear();
+            self.ctl.waiting.store(false, SeqCst);
             self.ctl.busy.store(false, SeqCst);
             self.ctl.emit(Event::Problem(e.to_string()));
         }
@@ -459,6 +461,7 @@ impl Agent {
                 self.ctl.release();
                 self.count(Usage::new_task);
             }
+            self.ctl.waiting.store(false, SeqCst);
             std::mem::take(&mut *waiting)
         };
         if let (Some(first), Some(place)) = (texts.first_mut(), place) {
@@ -496,8 +499,10 @@ impl Agent {
         let run = {
             let mut waiting = self.waiting.lock().unwrap();
             let unsent = !std::mem::take(&mut *waiting).is_empty();
+            self.ctl.waiting.store(false, SeqCst);
             if !self.ctl.busy.swap(false, SeqCst) {
                 if unsent {
+                    self.ctl.note_stop();
                     self.ctl.emit(Event::Stopped(why.into()));
                 }
                 return;
@@ -535,6 +540,7 @@ impl Agent {
     /// Forgets the conversation. Also how another provider or model takes effect.
     pub fn reset(self: &Arc<Self>) {
         self.waiting.lock().unwrap().clear();
+        self.ctl.waiting.store(false, SeqCst);
         if self.ctl.busy.swap(false, SeqCst) {
             self.ctl.halt();
         }
@@ -585,7 +591,7 @@ impl Agent {
                 Signal::Active if !quiet => self.ctl.busy.store(true, SeqCst),
                 Signal::Say(text) if !quiet => {
                     self.ctl.busy.store(true, SeqCst);
-                    self.ctl.emit(Event::Reply(self.knowledge.name_sources(&text)));
+                    self.ctl.emit(Event::Reply(self.knowledge.gather_sources(&text)));
                 }
                 Signal::Active | Signal::Say(_) => {}
                 Signal::Done(_) if quiet => self.resume(state),

@@ -416,6 +416,10 @@ fn text_in(hwnd: HWND) -> String {
 }
 
 impl talk::Panel for Ui {
+    fn escape(&self) {
+        self.on_escape()
+    }
+
     fn talk(&self) -> &Talk {
         &self.talk
     }
@@ -833,15 +837,19 @@ impl Ui {
 
     fn toggle(&self) {
         if self.is_visible() && self.has_keyboard() {
-            self.escape()
+            self.on_escape()
         } else {
             self.show()
         }
     }
 
-    fn escape(&self) {
+    fn on_escape(&self) {
         self.talk.narrator.speech.hush();
-        if self.ctl.busy.load(SeqCst) || self.ctl.just_stopped() {
+        if self.ctl.at_work() {
+            // Usually `hooks.rs` was first. It does not get every key, for example while another app has a password field open.
+            self.agent.stop("Stopped.");
+            self.let_go()
+        } else if self.ctl.just_stopped() {
             self.let_go()
         } else if !talk::stop(self) {
             self.hide()
@@ -1758,7 +1766,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
             return LRESULT(0);
         }
         WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize => {
-            with_ui(|ui| ui.escape());
+            with_ui(|ui| ui.on_escape());
             return LRESULT(0);
         }
         WM_KEYDOWN if wp.0 == VK_PRIOR.0 as usize || wp.0 == VK_NEXT.0 as usize => {
