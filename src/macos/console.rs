@@ -91,6 +91,18 @@ impl Window {
         self.is_visible().then(|| self.panel.frame())
     }
 
+    /// Passes Esc on to the page if it does not have the keyboard. Returns whether that was so.
+    pub fn escape(&self, first: Option<&NSView>) -> bool {
+        use wry::WebViewExtMacOS;
+        let page = self.page.webview();
+        let page: &NSView = &page;
+        let has_it = first.is_some_and(|v| v.isDescendantOf(page));
+        if !has_it {
+            self.run("dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' }))");
+        }
+        !has_it
+    }
+
     pub fn run(&self, script: &str) {
         let _ = self.page.evaluate_script(script);
     }

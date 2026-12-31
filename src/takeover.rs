@@ -7,6 +7,9 @@ use crate::geom::Point;
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, Instant};
 
+/// What `judge` says when Esc is meant for our window under the pointer and not for the work.
+pub const HIDE: &str = "";
+
 /// Points the mouse must travel within a moment to count. A nudged desk does not.
 const TRAVEL: f64 = 40.0;
 const MOMENT: Duration = Duration::from_millis(400);
@@ -34,7 +37,12 @@ impl Hands {
             return None;
         }
         if !ctl.busy.load(SeqCst) {
-            return None;
+            if touch != (Touch::Key { escape: true }) {
+                return None;
+            }
+            // A window of ours without the keyboard does not get the key itself.
+            let window = ctl.is_ours(&p) && !ctl.panel_has_keyboard.load(SeqCst) && !ctl.just_stopped();
+            return if ctl.waiting.load(SeqCst) { Some("Stopped.") } else { window.then_some(HIDE) };
         }
         if touch == (Touch::Key { escape: true }) {
             return Some("Stopped.");
@@ -121,6 +129,25 @@ mod tests {
         assert!(h.judge(&c, ESCAPE, true, at(0.0)).is_none(), "the agent may press Escape itself");
         c.busy.store(false, SeqCst);
         assert!(h.judge(&c, ESCAPE, false, at(0.0)).is_none(), "nothing to stop");
+    }
+
+    #[test]
+    fn escape_also_counts_before_and_after_the_work() {
+        let c = Control::new(|_| {});
+        let mut h = Hands::default();
+        c.waiting.store(true, SeqCst);
+        assert_eq!(h.judge(&c, ESCAPE, false, at(0.0)), Some("Stopped."), "the provider is still starting");
+        assert!(h.judge(&c, KEY, false, at(0.0)).is_none());
+        c.waiting.store(false, SeqCst);
+        // Afterwards it hides our window, but only the one that the user points at.
+        *c.panel_frame.lock().unwrap() = Some(crate::geom::Rect::new(&at(0.0), &crate::geom::Size::new(10.0, 10.0)));
+        assert_eq!(h.judge(&c, ESCAPE, false, at(5.0)), Some(HIDE));
+        assert!(h.judge(&c, ESCAPE, false, at(50.0)).is_none() && h.judge(&c, ESCAPE, true, at(5.0)).is_none());
+        c.panel_has_keyboard.store(true, SeqCst);
+        assert!(h.judge(&c, ESCAPE, false, at(5.0)).is_none(), "it gets the key itself");
+        c.panel_has_keyboard.store(false, SeqCst);
+        c.note_stop();
+        assert!(h.judge(&c, ESCAPE, false, at(5.0)).is_none(), "pressed twice to stop");
     }
 
     #[test]

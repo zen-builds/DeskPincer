@@ -343,7 +343,7 @@ fn read_wav(file: &[u8]) -> Result<Sound> {
 /// The words of a reply, without what only makes sense on screen.
 fn spoken(reply: &str) -> String {
     let mut all = String::new();
-    for block in markdown::parse(reply) {
+    for block in markdown::parse(markdown::without_sources(reply)) {
         if matches!(block.kind, Kind::Code | Kind::Rule) {
             continue;
         }

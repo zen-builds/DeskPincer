@@ -84,6 +84,15 @@ define_class!(
         fn can_become_key(&self) -> bool {
             true
         }
+
+        /// Esc has to work wherever the last click was, and not only in the text field.
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            let escape = event.r#type() == NSEventType::KeyDown && event.keyCode() == 53;
+            if !(escape && UI.with(|ui| ui.get().is_some_and(|ui| ui.takes_escape(self)))) {
+                let _: () = unsafe { msg_send![super(self), sendEvent: event] };
+            }
+        }
     }
 );
 
@@ -138,7 +147,7 @@ define_class!(
             }
             let escape = command == sel!(cancelOperation:);
             if escape {
-                UI.with(|ui| if let Some(ui) = ui.get() { ui.escape() });
+                UI.with(|ui| if let Some(ui) = ui.get() { ui.on_escape() });
             }
             new_line || escape
         }
@@ -443,6 +452,10 @@ pub fn run(agent: Arc<Agent>, ctl: Arc<Control>, settings: Arc<Mutex<Settings>>,
 }
 
 impl talk::Panel for Ui {
+    fn escape(&self) {
+        self.on_escape()
+    }
+
     fn talk(&self) -> &Talk {
         &self.talk
     }
@@ -1037,15 +1050,33 @@ impl Ui {
 
     fn toggle(&self) {
         if self.panel.isVisible() && self.panel.isKeyWindow() {
-            self.escape()
+            self.on_escape()
         } else {
             self.show()
         }
     }
 
-    fn escape(&self) {
+    /// Handles Esc in one of our windows, unless what has the keyboard there does so better.
+    fn takes_escape(&self, window: &Panel) -> bool {
+        let first = window.firstResponder();
+        if std::ptr::eq(window, &*self.panel) {
+            // While a word is being composed, such as in Japanese, it only ends that.
+            let composing = first.and_then(|f| f.downcast::<NSTextView>().ok()).is_some_and(|t| NSTextInputClient::hasMarkedText(&*t));
+            if !composing {
+                self.on_escape();
+            }
+            return !composing;
+        }
+        self.console.window().is_some_and(|w| w.escape(first.and_then(|f| f.downcast::<NSView>().ok()).as_deref()))
+    }
+
+    fn on_escape(&self) {
         self.talk.narrator.speech.hush();
-        if self.ctl.busy.load(SeqCst) || self.ctl.just_stopped() {
+        if self.ctl.at_work() {
+            // Usually `hooks.rs` was first. It does not get every key, for example while another app has a password field open.
+            self.talk.agent.stop("Stopped.");
+            self.let_go()
+        } else if self.ctl.just_stopped() {
             self.let_go()
         } else if !talk::stop(self) {
             self.hide()

@@ -23,6 +23,8 @@ pub enum Kind {
     Item { depth: usize, marker: Option<String> },
     Code,
     Rule,
+    /// Row 0 has the titles of the columns. Only `read` has these, see `parse`.
+    Cell { row: usize, column: usize },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +121,19 @@ pub fn each_source(text: &str, how: impl Fn(&str, usize, &str) -> String) -> Str
     out + &text[from..]
 }
 
+/// Begins the list of sources under a reply.
+pub const SOURCES: &str = "\n\n---\n\n**Sources**\n\n";
+
+/// A reply without its list of sources, which is there to be looked at.
+pub fn without_sources(text: &str) -> &str {
+    text.rfind(SOURCES).filter(|at| text[*at..].contains(&format!("]({SOURCE}"))).map_or(text, |at| &text[..at])
+}
+
+/// Keeps a file name from being read as Markdown.
+pub fn escape(text: &str) -> String {
+    text.chars().flat_map(|c| [c.is_ascii_punctuation().then_some('\\'), Some(c)]).flatten().collect()
+}
+
 fn host(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
     let place = rest.split(['/', '?', '#', '\\']).next()?;
@@ -148,6 +163,9 @@ struct Reader {
     /// The next number of each open list. None has bullets.
     lists: Vec<Option<u64>>,
     marker: Option<String>,
+    /// Row and column in a table.
+    cell: Option<(usize, usize)>,
+    rows: usize,
 }
 
 impl Reader {
@@ -172,6 +190,9 @@ impl Reader {
                 s.text.truncate(s.text.trim_end_matches('\n').len());
             }
         }
+        if let Some((row, column)) = self.cell.take() {
+            return self.blocks.push(Block { kind: Kind::Cell { row, column }, spans });
+        }
         if spans.is_empty() && self.marker.is_none() {
             return;
         }
@@ -188,9 +209,38 @@ impl Reader {
     }
 }
 
+/// For panels without tables: each row becomes its first cell, with the others in a list under it.
 pub fn parse(text: &str) -> Vec<Block> {
+    let mut titles: Vec<Vec<Span>> = vec![];
+    let mut out = vec![];
+    for mut block in read(text) {
+        let Kind::Cell { row, column } = block.kind else {
+            out.push(block);
+            continue;
+        };
+        if row == 0 {
+            if column == 0 {
+                titles.clear();
+            }
+            titles.push(block.spans);
+        } else if column == 0 {
+            block.spans.iter_mut().for_each(|s| s.bold = true);
+            out.push(Block { kind: Kind::Text, spans: block.spans });
+        } else if !block.spans.is_empty() {
+            let mut spans = titles.get(column).filter(|t| !t.is_empty()).cloned().unwrap_or_default();
+            if !spans.is_empty() {
+                spans.push(Span { text: ": ".into(), ..Span::default() });
+            }
+            spans.extend(block.spans);
+            out.push(Block { kind: Kind::Item { depth: 0, marker: Some("•".into()) }, spans });
+        }
+    }
+    out
+}
+
+pub fn read(text: &str) -> Vec<Block> {
     let mut r = Reader::default();
-    for event in Parser::new_ext(&mend(text), Options::empty()) {
+    for event in Parser::new_ext(&mend(text), Options::ENABLE_TABLES) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -215,6 +265,15 @@ pub fn parse(text: &str) -> Vec<Block> {
                         _ => "•".into(),
                     });
                 }
+                Tag::Table(_) => {
+                    r.end_block();
+                    r.rows = 0;
+                }
+                Tag::TableHead | Tag::TableRow => r.cell = None,
+                Tag::TableCell => {
+                    let column = r.blocks.last().map_or(0, |b| if let Kind::Cell { row, column } = b.kind { if row == r.rows { column + 1 } else { 0 } } else { 0 });
+                    r.cell = Some((r.rows, column));
+                }
                 Tag::Strong => r.bold += 1,
                 Tag::Emphasis => r.italic += 1,
                 Tag::Link { dest_url, title, .. } => {
@@ -225,7 +284,8 @@ pub fn parse(text: &str) -> Vec<Block> {
                 _ => {}
             },
             Event::End(tag) => match tag {
-                TagEnd::Paragraph | TagEnd::Item | TagEnd::HtmlBlock => r.end_block(),
+                TagEnd::Paragraph | TagEnd::Item | TagEnd::HtmlBlock | TagEnd::TableCell => r.end_block(),
+                TagEnd::TableHead | TagEnd::TableRow => r.rows += 1,
                 TagEnd::Heading(_) => {
                     r.end_block();
                     r.heading = None;
@@ -435,6 +495,20 @@ mod tests {
 
     fn plain(b: &Block) -> String {
         b.spans.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    #[test]
+    fn tables_are_tables_or_lists() {
+        let text = "Two:\n\n| Bird | Size | Food |\n|---|:-:|---|\n| **Eagle** | 70 cm | fish |\n| Puffin | | `krill` |\n\nEnd | here";
+        let show = |all: Vec<Block>| all.iter().map(|b| format!("{:?} {}", b.kind, b.spans.iter().map(|s| s.text.as_str()).collect::<String>())).collect::<Vec<_>>();
+        let cells = show(read(text));
+        assert_eq!(cells.len(), 11);
+        assert_eq!((cells[1].as_str(), cells[6].as_str(), cells[8].as_str()), ("Cell { row: 0, column: 0 } Bird", "Cell { row: 1, column: 2 } fish", "Cell { row: 2, column: 1 } "));
+        let item = "Item { depth: 0, marker: Some(\"•\") }";
+        assert_eq!(show(parse(text)), ["Text Two:".into(), "Text Eagle".into(), format!("{item} Size: 70 cm"), format!("{item} Food: fish"), "Text Puffin".into(), format!("{item} Food: krill"), "Text End | here".into()]);
+        // Two in a row do not run together.
+        let two = read("|a|\n|-|\n|1|\n\n|b|\n|-|\n|2|");
+        assert_eq!(two.iter().filter(|b| b.kind == Kind::Cell { row: 0, column: 0 }).count(), 2);
     }
 
     #[test]

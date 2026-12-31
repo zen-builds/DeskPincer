@@ -26,6 +26,8 @@ pub trait Panel {
     fn say(&self, text: String);
     /// Shows the panel without taking the keyboard.
     fn appear(&self);
+    /// What Esc does in the small panel: stops the work, or else hides it.
+    fn escape(&self);
     /// Hands the keyboard back to the app underneath.
     fn let_go(&self);
     /// Answers something the user asked of the panel itself, which is not part of the conversation.

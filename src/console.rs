@@ -45,6 +45,8 @@ struct Shown {
     adding: Vec<PathBuf>,
     /// The source the user looks at, and how many there were. The page asks for it once, because it can be large.
     source: (usize, Value),
+    /// What a command that the user typed here has to say.
+    answer: Option<String>,
 }
 
 #[derive(Default)]
@@ -106,6 +108,7 @@ pub fn open(ui: &Ui) {
         s.inputs = mic::inputs();
         s.adding.clear();
         s.notice = None;
+        s.answer = None;
     }
     ui.talk().agent.look_for_providers();
     ui.talk().agent.get_ready();
@@ -120,6 +123,26 @@ pub fn hide(ui: &Ui) {
     if let Some(w) = ui.console().window.get() {
         w.hide();
     }
+}
+
+/// Shows what a command has to say, above the text field it was typed in.
+pub fn explain(ui: &Ui, text: String) {
+    ui.console().shown.borrow_mut().answer = Some(text);
+    refresh(ui);
+}
+
+/// The AI needs the screen, and the small panel shows how it goes.
+pub fn clear_the_way(ui: &Ui) {
+    if ui.console().is_visible() {
+        hide(ui);
+        ui.appear();
+        ui.let_go();
+    }
+}
+
+/// Esc was pressed over one of our windows while another app has the keyboard.
+pub fn dismiss(ui: &Ui) {
+    if ui.console().is_visible() { hide(ui) } else { ui.escape() }
 }
 
 /// The user is talking to their documents in the control panel, so it stayed open.
@@ -188,9 +211,10 @@ fn blocks(text: &str) -> Vec<Value> {
         Kind::Item { depth, marker } => json!({"is": "item", "depth": depth, "marker": marker}),
         Kind::Code => json!({"is": "code"}),
         Kind::Rule => json!({"is": "rule"}),
+        Kind::Cell { row, column } => json!({"is": "cell", "row": row, "column": column}),
     };
     let span = |s: &markdown::Span| json!({"text": s.text, "bold": s.bold, "italic": s.italic, "code": s.code, "link": s.link});
-    markdown::parse(text).iter().map(|b| json!({"kind": kind(&b.kind), "spans": b.spans.iter().map(span).collect::<Vec<_>>()})).collect()
+    markdown::read(text).iter().map(|b| json!({"kind": kind(&b.kind), "spans": b.spans.iter().map(span).collect::<Vec<_>>()})).collect()
 }
 
 fn entry(e: &Entry) -> Value {
@@ -204,7 +228,7 @@ fn entry(e: &Entry) -> Value {
 
 fn skills() -> Value {
     let all = Shelf::open().map(|s| s.all()).unwrap_or_default();
-    let show = |s: &Skill| json!({"name": s.name, "about": s.about, "steps": s.steps});
+    let show = |s: &Skill| json!({"name": s.name, "typed": commands::of_skill(&s.name), "about": s.about, "steps": s.steps});
     let have: Vec<Skill> = all.iter().filter_map(|(_, s)| s.as_ref().ok().cloned()).collect();
     let installed = all.iter().map(|(folder, s)| {
         let mut row = s.as_ref().map_or_else(|e| json!({"name": folder, "problem": format!("{e:#}")}), show);
@@ -257,7 +281,7 @@ fn state(ui: &Ui) -> Value {
         "effort": settings.effort, "lowTokens": ctl.low_tokens.load(SeqCst), "context": settings.ollama_context,
         "prompt": settings.system_prompt.filter(|p| !p.trim().is_empty()), "usualPrompt": agent::usual_prompt(), "instructions": settings.instructions,
         "skills": skills(),
-        "knowledge": talk.agent.knowledge.state(), "adding": s.adding, "source": s.source.0,
+        "knowledge": talk.agent.knowledge.state(), "adding": s.adding, "source": s.source.0, "answer": s.answer.as_deref().map(blocks), "commands": commands::all(),
         "voice": {
             "models": voice::MODELS.iter().map(|m| json!({"id": m.id, "title": m.title(), "installed": m.installed()})).collect::<Vec<_>>(),
             "model": settings.voice_model, "on": talk.is_on(), "progress": talk.progress(false),
@@ -280,7 +304,7 @@ fn state(ui: &Ui) -> Value {
 
 /// Whether a command changes how the AI works. While it works, it could be the one that clicks.
 fn is_change(command: &str) -> bool {
-    !matches!(command, "ready" | "hide" | "send" | "stop" | "new" | "site" | "link" | "microphone" | "access" | "quit" | "seen" | "source" | "sourceGet" | "sourceOpen")
+    !matches!(command, "ready" | "hide" | "escape" | "send" | "stop" | "new" | "site" | "link" | "microphone" | "access" | "quit" | "seen" | "source" | "sourceGet" | "sourceOpen")
 }
 
 /// Does what the page asks for.
@@ -304,22 +328,35 @@ fn obey(ui: &Ui, message: &str) {
     let named = Provider::from_id(value);
     match command {
         "hide" => return hide(ui),
+        "escape" => {
+            // The Esc that stops the work comes here too.
+            if ctl.at_work() {
+                talk.agent.stop("Stopped.");
+            } else if !ctl.just_stopped() {
+                return hide(ui);
+            }
+        }
         "quit" => return ui.quit(),
-        "seen" => console.shown.borrow_mut().notice = None,
+        "seen" => {
+            let mut s = console.shown.borrow_mut();
+            (s.notice, s.answer) = (None, None);
+        }
         "send" if !value.trim().is_empty() => {
             let command = commands::parse(value);
             // Talking to documents needs no screen. If the AI does want it, see `make_way`.
             let chat = command.is_none() && !talk.agent.knowledge.chosen_names().is_empty();
             CHATTING.store(chat, SeqCst);
-            if !chat && !command.as_ref().is_some_and(commands::stays) {
-                // The AI needs the screen, and the small panel shows how it goes.
-                hide(ui);
-                ui.appear();
-                ui.let_go();
-            }
+            console.shown.borrow_mut().answer = None;
             return match command {
-                Some(c) => commands::run(ui, c),
+                // Only a skill needs the screen.
+                Some(c) => {
+                    commands::run(ui, c);
+                    refresh(ui);
+                }
                 None => {
+                    if !chat {
+                        clear_the_way(ui);
+                    }
                     ui.send(value.trim().into());
                     refresh(ui);
                 }
@@ -526,7 +563,7 @@ fn change_skill(ui: &Ui, command: &str, value: &str, m: &Value) -> Option<anyhow
         Ok(s) => s,
         Err(e) => return Some(Err(e)),
     };
-    let ready = |s: Skill| format!("Type “/skill {}” to use it.", s.name);
+    let ready = |s: Skill| format!("Type “{}” to use it.", commands::of_skill(&s.name));
     // Work may have begun while a window of ours was open, and then the click may not be the user's.
     let meanwhile = || ui.control().busy.load(SeqCst).then(|| Err(anyhow::anyhow!("I began to work in the meantime, so nothing was changed. Try again when I am done.")));
     Some(match command {

@@ -99,6 +99,19 @@ input[type=number] { width: 92px; padding: 7px 10px; border-radius: 9px; border:
 #picks { margin-bottom: 8px; max-height: 210px; overflow-y: auto; flex: none; }
 #picks button { display: block; width: 100%; padding: 8px 14px; text-align: left; }
 #picks button:hover, #picks button:focus-visible { background: var(--soft); }
+/* The list needs the room, and the text field has to stay in view. */
+.top:has(#picks:not([hidden])) .hello > *, .top:has(#answer:not([hidden])) .hello > * { display: none; }
+.grid { border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+.grid th, .grid td { text-align: left; vertical-align: top; padding: 7px 11px; font-size: 13px; min-width: 84px; overflow-wrap: break-word; }
+.grid th { font-weight: 600; background: var(--soft); }
+#picks button.at { background: var(--accent-soft); }
+#answer { position: relative; padding: 11px 40px 11px 14px; margin-bottom: 8px; max-height: 260px; overflow-y: auto; flex: none; -webkit-user-select: text; user-select: text; }
+#answer .reply { margin: 0; }
+#answer > button { position: absolute; top: 5px; right: 6px; }
+.sources { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.reply .sources > b { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+.sources div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 2px 0; }
+.sources span.file { margin-right: 2px; }
 .steps { padding: 0 14px 14px; white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 
 .you { margin: 14px 0 12px auto; max-width: 80%; width: fit-content; padding: 9px 14px; border-radius: 12px; background: var(--soft); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -122,7 +135,9 @@ mark { color: inherit; background: var(--mark-soft); border-radius: 3px; padding
 mark.strong { background: var(--mark); color: #1b1600; box-shadow: 0 0 0 2px var(--mark); }
 #sourcePage { position: relative; margin-top: 18px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; }
 #sourcePage img { display: block; width: 100%; }
-#sourcePage i { position: absolute; mix-blend-mode: multiply; background: #fff6cf; }
+/* Blended as one, so that marks on top of each other do not get darker. */
+#sourcePage div { position: absolute; inset: 0; mix-blend-mode: multiply; }
+#sourcePage i { position: absolute; background: #fff6cf; }
 #sourcePage i.strong { background: #ffd84d; border-radius: 2px; }
 .step { font-size: 12.5px; color: var(--muted); padding: 2px 0; overflow-wrap: anywhere; }
 .divider { text-align: center; font-size: 12px; color: var(--muted); margin: 16px 0; }
@@ -207,6 +222,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
       </div>
       <div id="talk" hidden></div>
       <div class="to" id="to" role="group" aria-label="Folders to talk to" hidden></div>
+      <div class="box" id="answer" role="status" hidden></div>
       <div class="box" id="picks" hidden></div>
       <div class="ask">
         <textarea id="ask" aria-label="Your request" placeholder="Ask for anything you would do yourself"></textarea>
@@ -285,7 +301,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
   </div></section>
 
   <section id="skills" hidden><div class="in">
-    <h1>Skills</h1><p>Tasks to do again and again. Type /skill and a name wherever you ask me something.</p>
+    <h1>Skills</h1><p>Tasks to do again and again. Type a slash and the name wherever you ask me something, such as /tidy-desktop.</p>
     <div class="said" id="skillSaid" role="status" style="margin-top:14px" hidden></div>
     <div id="skillList">
       <h2>Installed</h2><div class="box" id="skillMine"></div>
@@ -295,7 +311,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
     </div>
     <div id="skillForm" hidden>
       <h2 id="skillTitle"></h2>
-      <label class="fine" for="skillName">Name, as you type it after /skill</label>
+      <label class="fine" for="skillName">Name, as you type it after the slash</label>
       <input type="text" id="skillName" maxlength="40" spellcheck="false" placeholder="weekly-report">
       <label class="fine" for="skillAbout" style="display:block;margin-top:12px">What it does, for the list</label>
       <input type="text" id="skillAbout" placeholder="Fills in the weekly report">
@@ -392,21 +408,55 @@ for (const b of document.querySelectorAll('[data-to]')) b.addEventListener('clic
 const IDEAS = ['Tidy up my desktop into folders', 'Summarise the page I have open', 'Show me where to change the font', 'Make this photo look better'];
 $('ideas').append(...IDEAS.map(t => el('button', { onclick: () => { $('ask').value = t; $('ask').focus(); typed(); } }, t)));
 const typed = () => { const a = $('ask'); a.style.height = '46px'; a.style.height = Math.min(150, Math.max(46, a.scrollHeight)) + 'px'; $('send').disabled = !a.value.trim(); picks(); };
-/** Puts `/skill name` into the text field, so that the user can add to it. */
-const useSkill = name => { go('home'); $('ask').value = '/skill ' + name + ' '; $('ask').focus(); typed(); };
-/** While `/skill` is being typed: the ones it could become. */
+/** Puts `/name` into the text field, so that the user can add to it. */
+const useSkill = skill => { go('home'); $('ask').value = skill.typed + ' '; $('ask').focus(); typed(); };
+let at = -1, waved = null;
+/** While a command is being typed: those it could become, and the user's skills. */
 function picks() {
-  const m = /^\/skills?(?:\s+(\S*))?$/i.exec($('ask').value.trimStart());
-  const { installed, recommended } = state ? state.skills : { installed: [], recommended: [] };
-  const wanted = m && (m[1] || '').toLowerCase();
-  const found = m ? [...installed.filter(s => !s.problem), ...recommended.map(s => ({ ...s, ours: true }))].filter(s => s.name.startsWith(wanted)) : [];
-  $('picks').hidden = !m;
-  if (!m || !changed('picks', [wanted, found])) return;
-  $('picks').replaceChildren(...found.map(s => el('button', { onclick: () => useSkill(s.name) }, el('b', {}, s.name), el('span', { class: 'fine' }, (s.ours ? ' Recommended. ' : ' ') + s.about))));
-  if (!found.length) $('picks').append(el('button', { onclick: () => go('skills') }, wanted ? 'No skill starts with “' + wanted + '”. See them all' : 'No skills available. Make one'));
+  const text = $('ask').value.trimStart(), m = /^\/(\S*)$/.exec(text), skill = /^\/skills?\s+(\S*)$/i.exec(text);
+  let found = [];
+  if (state && (m || skill) && text !== waved) {
+    const word = (m || skill)[1].toLowerCase(), { installed, recommended } = state.skills;
+    const mine = installed.filter(s => !s.problem).map(s => ({ typed: s.typed, about: s.about, more: true }));
+    // Ours come up when they are looked for.
+    const ours = skill || word ? recommended.map(s => ({ typed: s.typed, about: 'Recommended. ' + s.about, more: true })) : [];
+    const fits = s => s.typed.slice(1).replace(/^skill /, '').startsWith(word);
+    found = [...mine.filter(fits), ...(m ? state.commands.filter(c => [c.name, ...c.also].some(n => n.startsWith(word))).map(c => ({ typed: '/' + c.name, takes: c.takes, about: c.about, more: !!c.takes && !PAGES[c.name] })) : []), ...ours.filter(fits)];
+    if (skill && !found.length) found = [{ typed: '/skills', about: word ? 'No skill starts with “' + word + '”. See them all' : 'No skills available. Make one' }];
+  }
+  $('picks').hidden = !found.length;
+  if (!changed('picks', found)) return;
+  at = -1;
+  $('picks').replaceChildren(...found.map(f => el('button', { onclick: () => pick(f) }, el('b', {}, f.typed), el('span', { class: 'fine' }, ' ' + (f.takes ? f.takes + ': ' : '') + f.about))));
+  $('picks').scrollTop = 0;
+  picks.found = found;
 }
-const ask = () => { const t = $('ask').value.trim(); if (!t) return; send('send', t); $('ask').value = ''; typed(); };
+/** One that can take more is only filled in. */
+function pick(f) { $('ask').value = f.typed + (f.more ? ' ' : ''); if (f.more) { waved = $('ask').value.trimStart(); $('ask').focus(); typed(); } else ask(); }
+function move(by) {
+  const all = [...$('picks').children];
+  if (all[at]) all[at].classList.remove('at');
+  at = (at + by + all.length + (at < 0 && by < 0 ? 1 : 0)) % all.length;
+  all[at].classList.add('at'); all[at].scrollIntoView({ block: 'nearest' });
+}
+/** Commands that have a page here. */
+const PAGES = { skill: 'skills', skills: 'skills', knowledge: 'knowledge', kb: 'knowledge', model: 'models', models: 'models', provider: 'models', providers: 'models', usage: 'usage', settings: 'settings', panel: 'home', history: 'home' };
+const ask = () => {
+  const t = $('ask').value.trim(), word = /^\/(\S*)$/.exec(t);
+  if (!t) return;
+  const page = word && PAGES[word[1].toLowerCase()];
+  // The list of all commands is there already.
+  if (t === '/' || /^\/help$/i.test(t)) { waved = null; $('ask').value = '/'; return typed(); }
+  $('ask').value = ''; waved = null; typed();
+  if (page) { send('seen'); go(page); } else send('send', t);
+};
 $('ask').addEventListener('input', typed);
+$('ask').addEventListener('keydown', e => {
+  if ($('picks').hidden || e.isComposing) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
+  else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const f = picks.found[Math.max(at, 0)]; $('ask').value = f.typed + (f.more ? ' ' : ''); typed(); }
+  else if (e.key === 'Enter' && !e.shiftKey && at >= 0) { e.preventDefault(); e.stopImmediatePropagation(); pick(picks.found[at]); }
+});
 $('ask').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } });
 $('send').addEventListener('click', ask);
 $('stop').addEventListener('click', () => send('stop'));
@@ -433,7 +483,7 @@ function source(v) {
   if (p) {
     const spot = strong => r => { const i = el('i', { class: strong ? 'strong' : '' }); ['left', 'top', 'width', 'height'].forEach((k, n) => { i.style[k] = r[n] * 100 + '%'; }); return i; };
     $('sourcePage').style.aspectRatio = p.shape;
-    $('sourcePage').replaceChildren(el('img', { alt: 'Page ' + p.page + ' of ' + v.title, src: 'data:image/png;base64,' + p.png }), ...p.soft.map(spot(false)), ...p.strong.map(spot(true)));
+    $('sourcePage').replaceChildren(el('img', { alt: 'Page ' + p.page + ' of ' + v.title, src: 'data:image/png;base64,' + p.png }), el('div', {}, ...p.soft.map(spot(false)), ...p.strong.map(spot(true))));
     $('sourceText').replaceChildren();
   } else {
     const left = there => there ? el('p', { class: 'fine' }, 'There is more in the document.') : null;
@@ -449,6 +499,15 @@ function leaveSource() { go('home'); if (talkedAt != null) $('talk').scrollTop =
 $('sourceBack').addEventListener('click', leaveSource);
 
 function reply(blocks) {
+  // The list of sources that the app puts under an answer.
+  const end = blocks.findLastIndex((b, n) => b.kind.is === 'rule' && blocks[n + 1] && blocks[n + 1].spans.length === 1 && blocks[n + 1].spans[0].text === 'Sources' && blocks.slice(n + 2).some(b => b.spans.some(s => (s.link || '').startsWith('source:'))));
+  if (end >= 0) {
+    const whole = reply(blocks.slice(0, end));
+    const line = b => el('div', {}, ...b.spans.map(s => s.link ? cite(s.link, s.text) : s.text === ', ' ? null : el('span', { class: 'file' }, s.text.replace(/: $/, ''))));
+    whole.append(el('div', { class: 'sources' }, el('b', {}, 'Sources'), ...blocks.slice(end + 2).map(line)));
+    return whole;
+  }
+  let table = null;
   return el('div', { class: 'reply' }, ...blocks.map(({ kind, spans }) => {
     const inside = spans.map(s => {
       let n = s.code && kind.is !== 'code' ? el('code', {}, s.text) : document.createTextNode(s.text);
@@ -457,6 +516,13 @@ function reply(blocks) {
       if (s.link && s.link.startsWith('source:')) return cite(s.link, s.text);
       return s.link ? el('button', { class: 'text', title: s.link, onclick: () => send('link', s.link) }, n) : n;
     });
+    if (kind.is === 'cell') {
+      const begins = kind.row === 0 && kind.column === 0;
+      if (begins) table = el('table');
+      if (kind.column === 0) table.append(el('tr'));
+      table.lastChild.append(el(kind.row ? 'td' : 'th', {}, ...inside));
+      return begins ? el('div', { class: 'grid' }, table) : null;
+    }
     if (kind.is === 'rule') return el('hr');
     if (kind.is === 'code') return el('pre', {}, ...inside);
     if (kind.is === 'item') { const d = el('div', { class: 'item' }, el('b', { class: 'm' }, kind.marker || ''), el('div', {}, ...inside)); d.style.marginLeft = kind.depth * 18 + 'px'; return d; }
@@ -488,6 +554,11 @@ function home(s) {
     if (s.allowAll) all.push(el('div', { class: 'banner red' }, el('span', {}, 'All actions are allowed. I do not ask before risky ones.'), el('button', { class: 'btn', onclick: () => send('allowAll') }, 'Turn off')));
     $('banners').replaceChildren(...all);
   }
+  if (changed('answer', s.answer)) {
+    $('answer').hidden = !s.answer;
+    $('answer').replaceChildren(...(s.answer ? [reply(s.answer), el('button', { class: 'text', title: 'Close', 'aria-label': 'Close', onclick: () => send('seen') }, '✕')] : []));
+  }
+  picks();
   if (changed('entries', s.entries)) {
     $('hello').hidden = !!s.entries.length;
     $('talk').hidden = !s.entries.length;
@@ -705,7 +776,7 @@ function skills(s) {
   const btn = (title, onclick, more = '') => el('button', { class: 'btn ' + more, onclick }, title);
   const row = (s, id, ...buttons) => el('div', {}, el('div', { class: 'row' }, el('div', { class: 'what' }, el('b', {}, s.name), el('small', {}, s.problem || s.about)), ...buttons), reading === id ? el('div', { class: 'steps' }, s.steps) : null);
   $('skillMine').replaceChildren(...s.skills.installed.map(k => row(k, null,
-    k.problem ? null : btn('Use', () => useSkill(k.name)), k.problem ? null : btn('Edit', () => edit(k)), btn('Remove', () => send('skillRemove', k.folder), 'red'))));
+    k.problem ? null : btn('Use', () => useSkill(k)), k.problem ? null : btn('Edit', () => edit(k)), btn('Remove', () => send('skillRemove', k.folder), 'red'))));
   if (!s.skills.installed.length) $('skillMine').append(el('div', { class: 'row' }, el('div', { class: 'what' }, el('small', {}, 'None yet. Install one below, or make your own.'))));
   $('skillMoreBox').hidden = !s.skills.recommended.length;
   $('skillMore').replaceChildren(...s.skills.recommended.map(k => row(k, k.name,
@@ -808,7 +879,9 @@ addEventListener('keydown', e => {
     return settings(state);
   }
   if (e.key === 'Escape' && !$('source').hidden) { e.preventDefault(); return leaveSource(); }
-  if (e.key === 'Escape' || (e.key === 'w' && (state && state.system === 'mac' ? e.metaKey : e.ctrlKey))) { e.preventDefault(); send('hide'); }
+  if (e.key === 'Escape' && !$('home').hidden && !$('picks').hidden && !state.busy) { e.preventDefault(); waved = $('ask').value.trimStart(); return typed(); }
+  if (e.key === 'Escape') { e.preventDefault(); return send('escape'); }
+  if ((e.key === 'w' && (state && state.system === 'mac' ? e.metaKey : e.ctrlKey))) { e.preventDefault(); send('hide'); }
 }, true);
 
 let toast;

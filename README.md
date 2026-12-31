@@ -35,7 +35,7 @@ And it stays yours to control:
 - **Any AI.** Use the plan you already have through [Claude Code, Codex, Copilot and others](#apps-you-are-signed-in-to), [your own API key](#your-own-api-key), or a free model on your own computer with [Ollama](#ollama).
 - **Private voice.** Speech becomes text [on your computer](#voice), and the sound is never sent.
 - **Knows your documents.** [Choose folders](#knowledge) and ask about what is in them.
-- **Repeats what you do often.** Save a task as a [skill](#skills) and start it with `/skill`.
+- **Repeats what you do often.** Save a task as a [skill](#skills) and start it with a slash and its name.
 - **Asks first.** It checks with you before it [sends, buys or deletes](#safety), and Esc stops it at any time.
 - **No middleman.** No DeskPincer account, server or analytics.
 
@@ -138,7 +138,7 @@ Longer texts use more tokens. [Low token usage](#usage-and-tokens) adds a few li
 
 ### Knowledge
 
-Under **Knowledge** in the control panel you can choose folders to ask about, such as your contracts, notes or manuals. DeskPincer indexes the documents in them, and the AI answers from those and links each point to the place it comes from.
+Under **Knowledge** in the control panel you can choose folders to ask about, such as your contracts, notes or manuals. DeskPincer indexes the documents in them, and the AI answers from those and lists its sources at the end of the answer.
 
 1. Click **Add folders…** and choose one or several.
 2. Choose how to split and search the documents, then click **Index**.
@@ -146,7 +146,7 @@ Under **Knowledge** in the control panel you can choose folders to ask about, su
 
 With no folder picked, DeskPincer works on your screen as usual. With one picked it still can, if you ask for that.
 
-**Sources you can check.** Click a source in an answer, such as `lease.pdf, page 2`, and the document opens in the control panel with the cited words highlighted, and the passage around them in a lighter colour. On a Mac, a PDF shows the page as it looks. Other documents, and PDFs on Windows, show their text. **Open document** opens the file in its own app. Scripts and web pages are only shown in their folder, so that nothing in them runs.
+**Sources you can check.** The sources are listed under each answer, by document and page. Click one, and the document opens in the control panel with the cited words highlighted, and the passage around them in a lighter colour. On a Mac, a PDF shows the page as it looks. Other documents, and PDFs on Windows, show their text. **Open document** opens the file in its own app. Scripts and web pages are only shown in their folder, so that nothing in them runs.
 
 DeskPincer looks the cited words up in the document itself. If they are not there exactly, or the document has changed since, it says so. The AI can still misunderstand what it cites, so check what matters. Sources are kept until you quit DeskPincer.
 
@@ -163,15 +163,15 @@ DeskPincer looks the cited words up in the document itself. If they are not ther
 
 ### Skills
 
-A skill is a task you want done again and again, saved under a name. Type `/skill` and a space to see yours and the recommended ones, narrow the list by typing, and add what is special this time:
+A skill is a task you want done again and again, saved under a name. Each is a command of its own: type `/` to see yours next to the other [commands](#commands), narrow the list by typing, and add what is special this time:
 
 ```text
-/skill side-by-side Notes and Safari
+/side-by-side Notes and Safari
 ```
 
-The beginning of a name is enough if only one skill starts with it. Under **Skills** in the control panel you can:
+`/skill` lists yours and the recommended ones. After `/skill`, the beginning of a name is enough if only one starts with it. A skill cannot have the name of a command, such as `skills`, or of another skill. If a folder you put there yourself has such a name, the command goes first and `/skill` still starts the skill. Under **Skills** in the control panel you can:
 
-- **Install a recommended one**, after a look at what it does: `tidy-desktop`, `clean-downloads`, `summarise-this`, `check-writing`, `inbox-overview` and `side-by-side`. Using one with `/skill` installs it too.
+- **Install a recommended one**, after a look at what it does: `tidy-desktop`, `clean-downloads`, `summarise-this`, `check-writing`, `inbox-overview` and `side-by-side`. Using one installs it too.
 - **Make your own** with a name and steps in plain words, or change one you have.
 - **Add one from a folder** with a `SKILL.md`, the format that Claude Code, Codex and others use. DeskPincer takes only the text of that file. It has no shell, so skills that need scripts or a terminal will not work as they are.
 
@@ -237,17 +237,18 @@ If you correct the AI while it works, Claude Code, Codex, Antigravity CLI, Ollam
 | Turn the microphone on or off  | Control-Option-V, or the microphone in the panel | Ctrl+Alt+V, or the microphone in the panel               |
 | Send, or start a new line      | Return, or Shift-Return                          | Enter, or Shift+Enter                                    |
 | Stop the work                  | Esc, or Stop                                     | Esc, or Stop                                             |
+| Hide a panel when idle         | Esc, while typing in it or pointing at it        | Esc, while typing in it or pointing at it                |
 | Open the menu                  | Right-click or Control-click the menu bar icon   | Right-click the tray icon                                |
 | See the conversation so far    | The arrow in the panel. Select text to copy it   | The arrow in the panel. Right-click a message to copy it |
 | Start a new conversation       | The pencil in the panel, or `/clear`             | The pencil in the panel, or `/clear`                     |
 
-Replies can have headings, lists, code and links. Only web and mail links, and [sources](#knowledge) in your documents, can be clicked. If a link's text names another address, the real one is shown after it. HTML stays plain text, and pictures are not loaded.
+Replies can have headings, lists, tables, code and links. The small panel shows a table as a list. Only web and mail links, and [sources](#knowledge) in your documents, can be clicked. If a link's text names another address, the real one is shown after it. HTML stays plain text, and pictures are not loaded.
 
 An amber edge around the screen means it has the mouse. You share one pointer, so moving the mouse can knock a click off target, but does not stop the work unless you turn on [`takeover`](#settings).
 
 ### Commands
 
-Type `/` in the small panel to see these. They also work where you type in the control panel. Only `/skill` sends something to the AI.
+Type `/` in either panel to see these and your [skills](#skills). In the control panel, use the arrow keys, Tab or a click to pick one, and those with a page there open it, such as `/skills`, `/models` and `/usage`. Only skills send something to the AI.
 
 | Command           | What it does                                                                  |
 | ----------------- | ----------------------------------------------------------------------------- |
@@ -601,7 +602,7 @@ Contributions are welcome. The `master` branch is protected, so changes go in th
 | `console.rs`, `console.html` | The control panel, and the page it shows                                                                                                                                                                                                                                                                                                                                                    |
 | `commands.rs`                | What starts with a slash, such as `/clear`                                                                                                                                                                                                                                                                                                                                                  |
 | `knowledge/`                 | Knowledge bases: reading documents, splitting them, the index, keeping it up to date, and showing sources                                                                                                                                                                                                                                                                                                    |
-| `skills.rs`, `skills/`       | The tasks users save for `/skill`, and the ones we recommend                                                                                                                                                                                                                                                                                                                                |
+| `skills.rs`, `skills/`       | The tasks users save as commands, and the ones we recommend                                                                                                                                                                                                                                                                                                                                |
 | `talk.rs`                    | What the panel does with the microphone                                                                                                                                                                                                                                                                                                                                                     |
 | `history.rs`                 | The conversation so far                                                                                                                                                                                                                                                                                                                                                                     |
 | `guard.rs`                   | What needs a yes, and what is refused                                                                                                                                                                                                                                                                                                                                                       |

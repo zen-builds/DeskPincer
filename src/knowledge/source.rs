@@ -1,7 +1,9 @@
 //! Shows where an answer comes from: the document, with the words that the AI relied on marked in it.
 
 use super::read::{self, PAGE};
+use crate::markdown;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 /// Characters shown before and after the passage. The rest is in the document itself.
@@ -27,17 +29,153 @@ impl Source {
 
     /// What a citation of it is called.
     pub fn label(&self) -> String {
-        let file = self.file();
-        if self.page > 0 { format!("{file}, {}", super::chunk::pages(self.page, self.last)) } else { file }
+        [self.file(), self.place()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ")
     }
 
-    /// A citation that says where it leads. Models sometimes make a link of their own words instead.
-    pub fn named(&self, text: &str, citation: &str) -> String {
-        if text.to_lowercase().contains(&self.file().to_lowercase()) {
-            return citation.into();
-        }
-        format!("{text} [{}]{}", self.label(), &citation[text.len() + 2..])
+    /// Its place within the document. Empty if it has no pages.
+    fn place(&self) -> String {
+        if self.page > 0 { super::chunk::pages(self.page, self.last) } else { String::new() }
     }
+
+    /// Whether the text of a link only names the source, such as “p. 3” or “lease.pdf, page 2”.
+    fn is_named_by(&self, text: &str) -> bool {
+        let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+        let file = words(&self.file());
+        let known = |w: &String| w.chars().all(|c| c.is_ascii_digit()) || ["p", "pp", "page", "pages", "source"].contains(&w.as_str()) || file.contains(w);
+        words(text).iter().all(known)
+    }
+}
+
+/// Stand for a citation that was taken out of the text.
+const FROM: char = '\u{1}';
+const TO: char = '\u{2}';
+/// Words that would be left hanging without what follows them.
+const LEADS: [&str; 16] = ["to", "in", "see", "per", "from", "by", "of", "and", "on", "siehe", "laut", "nach", "von", "aus", "selon", "según"];
+const HEADINGS: [&str; 8] = ["sources", "source", "citations", "references", "quellen", "quelle", "fuentes", "fonti"];
+
+/// Moves the citations of a reply to its end, in one list by document. Those that lead nowhere go.
+pub fn gather(reply: &str, find: impl Fn(usize) -> Option<Source>) -> String {
+    let cited: RefCell<Vec<(usize, Source, Vec<String>)>> = RefCell::default();
+    let text = markdown::each_source(reply, |text, number, citation| {
+        let Some(source) = find(number) else {
+            // The name of something that is not there says nothing either.
+            return if text.chars().any(|c| c.is_ascii_digit()) && !text.contains(' ') { String::new() } else { text.into() };
+        };
+        let quote = citation[text.len() + 2..].split_once(" \"").map_or("", |(_, q)| q.trim_end_matches("\")")).split_whitespace().collect::<Vec<_>>().join(" ");
+        let names = source.is_named_by(text);
+        let mut all = cited.borrow_mut();
+        let at = all.iter().position(|c| c.0 == number).unwrap_or_else(|| {
+            all.push((number, source, vec![]));
+            all.len() - 1
+        });
+        if !quote.is_empty() && !all[at].2.contains(&quote) {
+            all[at].2.push(quote);
+        }
+        // Some models make a link of their own words, which belong to the text.
+        if names { format!("{FROM}{text}{TO}") } else { text.into() }
+    });
+    let cited = cited.into_inner();
+    let files: Vec<String> = cited.iter().map(|c| c.1.file().to_lowercase()).collect();
+    let mut lines: Vec<String> = vec![];
+    // Whether the last thing in the text so far was a list of citations.
+    let mut listed = false;
+    for line in text.lines() {
+        if !line.contains(FROM) {
+            listed &= line.trim().is_empty();
+            lines.push(line.into());
+            continue;
+        }
+        let mut rest = without(line, false).to_lowercase();
+        files.iter().for_each(|f| rest = rest.replace(f, ""));
+        if rest.split(|c: char| !c.is_alphanumeric()).all(|w| w.is_empty() || HEADINGS.contains(&w)) {
+            listed = true;
+        } else {
+            listed = false;
+            lines.push(without(line, true));
+        }
+    }
+    if listed {
+        // What the model wrote above its list.
+        while let Some(last) = lines.last() {
+            let word = last.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            if !word.is_empty() && !HEADINGS.contains(&word.as_str()) {
+                break;
+            }
+            lines.pop();
+        }
+    }
+    let text = lines.join("\n");
+    let text = text.trim_end();
+    if cited.is_empty() {
+        return text.into();
+    }
+    text.to_string() + markdown::SOURCES + &list(&cited)
+}
+
+/// A line without its citations. With `tidy`, one stays as plain text if the sentence needs it.
+fn without(line: &str, tidy: bool) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(FROM) {
+        let end = rest[at..].find(TO).map_or(rest.len(), |n| at + n);
+        let name = &rest[at + 1..end];
+        out += &rest[..at];
+        rest = rest.get(end + 1..).unwrap_or("");
+        let before = out.trim_end();
+        let hangs = before.rsplit(char::is_whitespace).next().is_some_and(|w| LEADS.contains(&w.to_lowercase().as_str()));
+        if tidy && hangs {
+            out += name;
+            continue;
+        }
+        // Several in a row, and the brackets around them, go together.
+        let opens = before.ends_with(['(', '[']);
+        let mut after = rest.trim_start_matches([' ', ',', ';']);
+        if after.starts_with(FROM) {
+            rest = after;
+            continue;
+        }
+        after = rest.trim_start();
+        out.truncate(before.len());
+        if opens && after.starts_with([')', ']']) {
+            out.pop();
+            out.truncate(out.trim_end().len());
+            rest = &after[1..];
+        } else if opens {
+            rest = after;
+        }
+        if out.is_empty() {
+            rest = rest.trim_start();
+        }
+    }
+    out + rest
+}
+
+fn list(cited: &[(usize, Source, Vec<String>)]) -> String {
+    let mut paths: Vec<&PathBuf> = vec![];
+    cited.iter().for_each(|c| if !paths.contains(&&c.1.path) { paths.push(&c.1.path) });
+    let mut out = vec![];
+    for path in paths {
+        let mut some: Vec<_> = cited.iter().filter(|c| c.1.path == *path).collect();
+        some.sort_by_key(|c| (c.1.page, c.1.last, c.1.line));
+        let file = some[0].1.name.rsplit('/').next().unwrap_or_default();
+        let link = |label: &str, c: &(usize, Source, Vec<String>)| {
+            let quote = c.2.join(" … ");
+            format!("[{}](source:{}{})", markdown::escape(label), c.0, if quote.is_empty() { quote } else { format!(" \"{quote}\"") })
+        };
+        if some.len() == 1 && some[0].1.page == 0 {
+            out.push(format!("- {}", link(file, some[0])));
+            continue;
+        }
+        let mut line = format!("- {}:", markdown::escape(file));
+        for (n, c) in some.iter().enumerate() {
+            let place = c.1.place();
+            let nth = some[..n].iter().filter(|o| o.1.place() == place).count() + 1;
+            let label = if place.is_empty() { format!("passage {nth}") } else if nth > 1 { format!("{place} ({nth})") } else { place };
+            line += &format!("{} {}", if n > 0 { "," } else { "" }, link(&label, c));
+        }
+        out.push(line);
+    }
+    out.join("\n")
 }
 
 /// How strongly a piece of text is marked.
@@ -118,6 +256,8 @@ struct Marked {
     /// Whether the passage is still there, and the cited words in it.
     passage: bool,
     cited: bool,
+    /// Whether every part of the quote was found.
+    whole: bool,
 }
 
 /// Marks the passage and, in it, the words of the quote.
@@ -146,7 +286,7 @@ fn mark(text: &str, source: &Source, quote: &str) -> Marked {
     marks.push((to, PLAIN));
     marks.push((end, PLAIN));
     let parts = marks.windows(2).map(|w| (text[w[0].0..w[1].0].replace(PAGE, "\n\n"), w[0].1)).filter(|p| !p.0.is_empty()).collect();
-    Marked { parts, cut: (start > 0, end < text.len()), passage: whole.is_some(), cited: !cited.is_empty() }
+    Marked { parts, cut: (start > 0, end < text.len()), passage: whole.is_some(), cited: !cited.is_empty(), whole: cited.len() == pieces(quote).len() }
 }
 
 /// Whether the system may open it. Opening a script could run it, so of those only the folder is shown.
@@ -179,12 +319,14 @@ pub fn view(source: &Source, quote: &str) -> Value {
     let picture = picture(source, quote);
     let (mut page, mut last) = (source.page, source.last);
     let mut cited = quote.trim().is_empty();
+    let mut all = cited;
     let mut note = None;
     let mut out = json!({});
     if let Some(p) = picture {
         page = p["page"].as_u64().unwrap_or(0) as u32;
         last = page;
         cited |= p["cited"] == true;
+        all |= p["whole"] == true;
         out["picture"] = p;
     } else {
         let now = read::text(&source.path).ok();
@@ -197,11 +339,14 @@ pub fn view(source: &Source, quote: &str) -> Value {
         };
         let marked = marked.unwrap_or_else(|| mark(&source.text, source, quote));
         cited |= marked.cited;
+        all |= marked.whole;
         out["text"] = marked.parts.iter().map(|(t, m)| json!([t, m])).collect();
         out["cut"] = json!([marked.cut.0, marked.cut.1]);
     }
     if !cited {
         note = note.or(Some("The words that the AI cited are not there exactly like that, so the whole passage is marked. Check that it says what the answer says."));
+    } else if !all {
+        note = note.or(Some("Some of the words that the AI cited are not there exactly like that. Check that the document says what the answer says."));
     }
     let title = source.name.rsplit('/').next().unwrap_or_default();
     let folder = source.name.strip_suffix(title).unwrap_or_default().trim_end_matches('/');
@@ -260,11 +405,30 @@ mod tests {
     }
 
     #[test]
-    fn a_citation_names_its_document() {
-        let s = Source { name: "a/my_lease.pdf".into(), page: 2, last: 3, ..source("x", 1) };
-        assert_eq!(s.label(), "my lease.pdf, pages 2–3");
-        assert_eq!(s.named("two months", "[two months](source:1 \"q\")"), "two months [my lease.pdf, pages 2–3](source:1 \"q\")");
-        assert_eq!(s.named("My lease.pdf", "[My lease.pdf](source:1)"), "[My lease.pdf](source:1)");
+    fn citations_go_to_the_end() {
+        let find = |n: usize| match n {
+            1 | 2 | 4 => Some(Source { path: "/a/Bald_eagle.pdf".into(), name: "a/Bald_eagle.pdf".into(), page: if n == 1 { 15 } else { 3 }, last: if n == 1 { 15 } else { 4 }, line: n as u32, ..source("x", 1) }),
+            3 => Some(Source { name: "visit.txt".into(), ..source("y", 1) }),
+            _ => None,
+        };
+        let show = |t: &str| gather(t, find);
+        let eagle = "\n\n---\n\n**Sources**\n\n- Bald\\_eagle\\.pdf: [pages 3–4](source:2 \"70 cm\"), [page 15](source:1 \"20 years … oldest 38\")";
+        let visit = "\n\n---\n\n**Sources**\n\n- [visit\\.txt](source:3 \"q\")";
+        // As asked for: a line for each, after the text.
+        assert_eq!(show("Eagles live 20 years.\n\n[Bald eagle.pdf, page 15](source:1 \"20 years … oldest 38\")\n[Bald eagle.pdf, pages 3–4](source:2 \"70  cm\")"), format!("Eagles live 20 years.{eagle}"));
+        // As models like to do it, in the text or with a heading of their own.
+        assert_eq!(show("- **Size:** 70 cm [pp. 3–4](source:2 \"70 cm\"), big\n- **Age:** 20 years [p. 15](source:1 \"20 years\"), 38 at most ([p. 15](source:1 \"oldest 38\"))."), format!("- **Size:** 70 cm, big\n- **Age:** 20 years, 38 at most.{eagle}"));
+        assert_eq!(show("Yes.\n\n**Sources:**\n- visit.txt: [1](source:3 \"q\")\n"), format!("Yes.{visit}"));
+        assert_eq!(show("The key is [under the pot](source:3 \"q\") ([visit.txt](source:3 \"q\"), [visit.txt](source:3))."), format!("The key is under the pot.{visit}"));
+        assert_eq!(show("According to [visit.txt](source:3 \"q\"), yes."), format!("According to visit.txt, yes.{visit}"));
+        assert_eq!(show("[visit.txt](source:3 \"q\") Yes."), format!("Yes.{visit}"));
+        // The same pages twice, and one that does not exist.
+        assert!(show("A [p. 3](source:2) b [p. 3](source:4).").ends_with("[pages 3–4](source:2), [pages 3–4 (2)](source:4)".replace("(2)](", "\\(2\\)](").as_str()));
+        assert_eq!(show("Gone [their nest](source:9 \"q\")."), "Gone their nest.");
+        assert_eq!(show("Nothing here.\n\nSources are scarce:\n"), "Nothing here.\n\nSources are scarce:");
+        assert_eq!(markdown::without_sources(&show("Yes [visit.txt](source:3 \"q\").")), "Yes.");
+        assert_eq!(markdown::without_sources("Yes.\n\n---\n\n**Sources**\n\n- none"), "Yes.\n\n---\n\n**Sources**\n\n- none");
+        assert_eq!(find(1).unwrap().label(), "Bald eagle.pdf, page 15");
     }
 
     #[test]
@@ -274,7 +438,8 @@ mod tests {
         let note = |quote: &str| view(&s, quote)["note"].as_str().unwrap_or_default().to_string();
         std::fs::write(&file, "Intro.\nThe deposit is two months. Pets are fine.").unwrap();
         assert_eq!(note("two months"), "");
-        assert!(note("nine weeks").contains("not there exactly"));
+        assert!(note("nine weeks").contains("so the whole passage") && note("two months … nine weeks").starts_with("Some of"));
+        assert_eq!(note("Pets are fine … two months"), "");
         std::fs::write(&file, "The deposit is two months. No pets.").unwrap();
         assert!(note("two months").contains("still in it"));
         std::fs::write(&file, "Nothing.").unwrap();

@@ -1,9 +1,10 @@
-//! Skills: tasks the user saved, to have them done again with `/skill` and a name.
+//! Skills: tasks the user saved, to have them done again with a slash and their name.
 //!
 //! Each is a folder in `skills` in the settings folder with a `SKILL.md`: a name and a description between two
 //! lines of dashes, then the steps. Claude Code, Codex and others use the same format, so theirs can be added.
 //! The AI only sees a skill when the user asks for it, so having many costs nothing.
 
+use crate::commands;
 use crate::settings::{tidy_prompt, Settings};
 use crate::tree::clip;
 use anyhow::{anyhow, bail, Context, Result};
@@ -28,7 +29,7 @@ const RECOMMENDED: [&str; 6] = [
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skill {
-    /// One word, as it is typed after `/skill`.
+    /// One word, as it is typed after the slash.
     pub name: String,
     pub about: String,
     pub steps: String,
@@ -143,8 +144,11 @@ impl Shelf {
         }
         let folder = self.0.join(&skill.name);
         if was != skill.name {
+            if commands::is_taken(&skill.name) {
+                bail!("/{} is already a command of DeskPincer. Choose another name.", skill.name);
+            }
             if folder.join(FILE).exists() {
-                bail!("There already is a skill called “{}”.", skill.name);
+                bail!("There already is a skill called “{}”. Choose another name.", skill.name);
             }
             if !was.is_empty() {
                 std::fs::rename(self.known(was)?, &folder)?;
@@ -218,6 +222,28 @@ pub fn missing(installed: &[Skill]) -> Vec<Skill> {
     recommended().into_iter().filter(|r| !installed.iter().any(|s| s.name == r.name)).collect()
 }
 
+fn line(s: &Skill) -> String {
+    format!("- **{}**: {}", commands::of_skill(&s.name), clip(&s.about, 90))
+}
+
+/// Whether one of the user's skills, or one of ours, has exactly this name.
+pub fn is_there(name: &str) -> bool {
+    recommended().iter().any(|s| s.name == name) || Shelf::open().is_ok_and(|s| s.installed().iter().any(|s| s.name == name))
+}
+
+/// The skills that what is being typed after a slash could still become, as Markdown.
+pub fn direct(typed: &str) -> String {
+    fitting(&Shelf::open().map(|s| s.installed()).unwrap_or_default(), typed)
+}
+
+fn fitting(installed: &[Skill], typed: &str) -> String {
+    let (word, over) = typed.split_once(char::is_whitespace).map_or((typed, false), |(w, _)| (w, true));
+    let fits = |s: &&Skill| !commands::is_taken(&s.name) && if over { s.name == word } else { s.name.starts_with(word) };
+    let ours = missing(installed);
+    // Those that are not installed only come up when they are looked for.
+    installed.iter().filter(fits).chain(ours.iter().filter(|_| !word.is_empty()).filter(fits)).take(LISTED).map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// The skills that what is being typed after `/skill` could still become, as Markdown.
 fn menu(installed: &[Skill], typed: &str) -> String {
     let (word, _) = split(typed);
@@ -226,7 +252,7 @@ fn menu(installed: &[Skill], typed: &str) -> String {
     let list = |all: &[Skill]| {
         let whole = all.iter().any(|s| over && s.name == word);
         let found: Vec<_> = all.iter().filter(|s| if whole { s.name == word } else { s.name.starts_with(&word) }).collect();
-        let mut lines: Vec<_> = found.iter().take(LISTED).map(|s| format!("- **/skill {}**: {}", s.name, clip(&s.about, 90))).collect();
+        let mut lines: Vec<_> = found.iter().take(LISTED).map(|s| line(s)).collect();
         if found.len() > LISTED {
             lines.push(format!("\nAnd {} more. **/panel** shows them all under Skills.", found.len() - LISTED));
         }
@@ -247,11 +273,14 @@ pub fn hints(typed: &str) -> String {
     menu(&Shelf::open().map(|s| s.installed()).unwrap_or_default(), typed)
 }
 
-/// Turns `/skill name` into the skill's text. The conversation keeps showing what the user wrote.
+/// Turns `/name` or `/skill name` into the skill's text. The conversation keeps showing what the user wrote.
 pub fn expand(text: String) -> String {
-    let Some(asked) = text.strip_prefix("/skill ") else { return text };
-    let installed = Shelf::open().map(|s| s.installed()).unwrap_or_default();
+    let Some(asked) = text.strip_prefix("/skill ").or_else(|| text.strip_prefix('/')) else { return text };
     let (word, details) = split(asked);
+    if !text.starts_with("/skill ") && (commands::is_taken(&word) || asked.split_whitespace().next() != Some(&word)) {
+        return text;
+    }
+    let installed = Shelf::open().map(|s| s.installed()).unwrap_or_default();
     installed.iter().find(|s| s.name == word).map(|s| s.request(details)).unwrap_or(text)
 }
 
@@ -304,6 +333,10 @@ mod tests {
         shelf.save("", "My Task", "About", "1. Do it").unwrap();
         assert!(shelf.save("", "my task", "", "Other").unwrap_err().to_string().contains("already"));
         assert!(shelf.save("", "x", "", " ").is_err() && shelf.save("", "nul", "", "x").is_err());
+        for taken in ["skills", "Skill", "stop", "KB"] {
+            assert!(shelf.save("", taken, "", "x").unwrap_err().to_string().contains("already a command"), "{taken}");
+            assert!(shelf.save("my-task", taken, "", "x").is_err(), "nor by renaming");
+        }
         shelf.save("my-task", "my-task", "About", "2").unwrap();
         // Whatever else is in the folder moves along, and stays when the skill goes.
         std::fs::write(shelf.0.join("my-task/notes.txt"), "n").unwrap();
@@ -339,7 +372,7 @@ mod tests {
         assert_eq!(get("tidy"), Ok(("tidy-photos".into(), "".into())));
         assert_eq!(get("side Notes and Safari"), Ok(("side-by-side".into(), "Notes and Safari".into())));
         assert!(shelf.installed().iter().any(|s| s.name == "side-by-side"));
-        assert!(get("rep").unwrap_err().contains("/skill report-week"));
+        assert!(get("rep").unwrap_err().contains("/report-week"));
         assert!(get("xyz").unwrap_err().contains("No skill starts with"));
         assert!(get("").unwrap_err().contains("Recommended"));
         std::fs::remove_dir_all(&shelf.0).unwrap();
@@ -355,7 +388,13 @@ mod tests {
         assert_eq!(count(&mine, ""), RECOMMENDED.len() + 2, "one of ours is installed");
         assert_eq!(count(&mine, "report"), 2);
         assert_eq!(count(&mine, "report for May"), 1);
-        assert_eq!(menu(&mine, "ti"), "- **/skill tidy-desktop**: A");
+        assert_eq!(menu(&mine, "ti"), "- **/tidy-desktop**: A");
+        // Right after the slash, only the user's own until something is typed.
+        assert_eq!(fitting(&mine, "").lines().count(), 3);
+        assert_eq!(fitting(&mine, "ti"), "- **/tidy-desktop**: A");
+        assert!(fitting(&mine, "clean").starts_with("- **/clean-downloads**") && fitting(&mine, "xyz").is_empty());
+        assert_eq!(fitting(&mine, "report for May"), "- **/report**: A");
+        assert!(fitting(&[skill("stop")], "st").is_empty() && menu(&[skill("stop")], "st").contains("/skill stop"));
     }
 
     #[test]

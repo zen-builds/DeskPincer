@@ -1,4 +1,4 @@
-//! What starts with a slash in a text field: things to do at once, without the AI.
+//! What starts with a slash in a text field: things to do at once, without the AI, and the user's skills.
 //! Everything here runs on the UI's thread.
 
 use crate::console;
@@ -66,9 +66,28 @@ pub enum Command {
     Unknown(String),
 }
 
+/// Whether a skill cannot be started with this name alone, because it is one of ours.
+pub fn is_taken(name: &str) -> bool {
+    KNOWN.iter().any(|k| k.name == name || k.also.contains(&name))
+}
+
+/// How a skill is started.
+pub fn of_skill(name: &str) -> String {
+    if is_taken(name) { format!("/skill {name}") } else { format!("/{name}") }
+}
+
+/// For the control panel, which lists them while the user types.
+pub fn all() -> Vec<serde_json::Value> {
+    KNOWN.iter().map(|k| serde_json::json!({"name": k.name, "also": k.also, "takes": k.takes, "about": k.about})).collect()
+}
+
 /// The command in what the user wrote. None if it is a request, which may also start with a slash: "/etc/hosts is
 /// broken", or "/clear the table".
 pub fn parse(text: &str) -> Option<Command> {
+    parse_with(text, |word| skills::is_there(word))
+}
+
+fn parse_with(text: &str, is_skill: impl Fn(&str) -> bool) -> Option<Command> {
     let text = text.trim().strip_prefix('/')?;
     let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     let (word, rest) = (word.to_lowercase(), rest.trim());
@@ -77,12 +96,22 @@ pub fn parse(text: &str) -> Option<Command> {
     }
     match KNOWN.iter().find(|k| k.name == word || k.also.contains(&word.as_str())) {
         Some(k) => (rest.is_empty() || k.takes.is_some()).then(|| Command::Do(k.what, rest.into())),
+        None if is_skill(&word) => Some(Command::Do(What::Skill, format!("{word} {rest}").trim_end().into())),
         None => (rest.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic() || c == '-')).then_some(Command::Unknown(word)),
     }
 }
 
 /// The commands that what is being typed could still become, as Markdown.
 pub fn hints(typed: &str) -> Option<String> {
+    if !typed.starts_with('/') {
+        return None;
+    }
+    let skills = skills::direct(&typed[1..].to_lowercase());
+    let known = known_hints(typed);
+    if skills.is_empty() { known } else { Some(known.map(|k| k + "\n").unwrap_or_default() + &skills) }
+}
+
+fn known_hints(typed: &str) -> Option<String> {
     let word = typed.strip_prefix('/')?.to_lowercase();
     // Once something follows, only a command that takes it is still one.
     let (start, over) = word.split_once(char::is_whitespace).map_or((word.as_str(), false), |(w, _)| (w, true));
@@ -107,23 +136,23 @@ fn is_change(what: What) -> bool {
     matches!(what, What::Model | What::Provider | What::Knowledge | What::Low | What::Update)
 }
 
-/// Whether it leaves the control panel open when it was typed there.
-pub fn stays(command: &Command) -> bool {
-    matches!(command, Command::Do(What::Panel | What::Clear | What::Quit, _))
+/// Answers where the user typed it.
+fn explain(ui: &Ui, text: String) {
+    if ui.console().is_visible() { console::explain(ui, text) } else { ui.explain(text) }
 }
 
 pub fn run(ui: &Ui, command: Command) {
     let (what, rest) = match command {
         Command::Do(what, rest) => (what, rest),
-        Command::Unknown(word) => return ui.explain(format!("There is no command **/{word}**. There are:\n\n{}", list(&KNOWN.iter().collect::<Vec<_>>()))),
+        Command::Unknown(word) => return explain(ui, format!("There is no command **/{word}**. There are:\n\n{}", list(&KNOWN.iter().collect::<Vec<_>>()))),
     };
     let (talk, ctl) = (ui.talk(), ui.control());
     let busy = ctl.busy.load(SeqCst);
     if busy && is_change(what) {
-        return ui.explain("I am working on something. Stop me or wait until I am done, then change this.".into());
+        return explain(ui, "I am working on something. Stop me or wait until I am done, then change this.".into());
     }
     match what {
-        What::Help => ui.explain(list(&KNOWN.iter().collect::<Vec<_>>())),
+        What::Help => explain(ui, list(&KNOWN.iter().collect::<Vec<_>>())),
         What::Panel => console::open(ui),
         What::Clear => ui.new_conversation(),
         What::Stop if busy => talk.agent.stop("Stopped."),
@@ -131,25 +160,31 @@ pub fn run(ui: &Ui, command: Command) {
             let talking = talk.narrator.speech.sounding();
             talk.narrator.speech.hush();
             if !talking {
-                ui.explain("I am not working on anything.".into());
+                explain(ui, "I am not working on anything.".into());
             }
         }
+        // The control panel shows both itself.
+        What::History | What::Usage if ui.console().is_visible() => {}
         What::History => ui.toggle_history(),
         What::Usage => ui.toggle_usage(),
         What::Skill => match Shelf::open().map_err(|e| format!("{e:#}")).and_then(|s| s.choose(&rest)) {
             Ok((skill, details)) => {
-                // The AI needs the keyboard for the app underneath. `agent.rs` puts in the steps.
+                // The AI needs the screen, and the keyboard for the app underneath. `agent.rs` puts in the steps.
+                console::clear_the_way(ui);
                 ui.let_go();
-                ui.send(format!("/skill {} {details}", skill.name).trim_end().into());
+                ui.send(format!("{} {details}", of_skill(&skill.name)).trim_end().into());
             }
-            Err(why) => ui.explain(why),
+            Err(why) => explain(ui, why),
         },
         What::Knowledge => {
-            ui.explain(talk.agent.knowledge.choose_named(&rest));
+            explain(ui, talk.agent.knowledge.choose_named(&rest));
             // The text field says whom the user talks to.
             ui.show_voice();
         }
-        What::Voice => talk::press(ui),
+        What::Voice => {
+            console::clear_the_way(ui);
+            talk::press(ui);
+        }
         What::Low => {
             let on = !ctl.low_tokens.load(SeqCst);
             talk.agent.choose_low_tokens(on);
@@ -164,24 +199,24 @@ pub fn run(ui: &Ui, command: Command) {
             }
             let models: Vec<_> = models.into_iter().map(|(id, title)| Choice { now: id == current, names: [title, id.clone()], it: id }).collect();
             match choose(&models, &rest, "model") {
-                Ok(m) if m.now => ui.explain(format!("Already using `{}`.", m.names[0])),
+                Ok(m) if m.now => explain(ui, format!("Already using `{}`.", m.names[0])),
                 Ok(m) => {
                     talk.agent.choose_model(&m.it);
                     changed(format!("Using `{}`.", m.names[0]));
                 }
-                Err(why) => ui.explain(why),
+                Err(why) => explain(ui, why),
             }
         }
         What::Provider => {
             let (providers, current) = ui.console().providers();
             let ready: Vec<_> = providers.into_iter().filter(|(_, ready)| *ready).map(|(p, _)| Choice { now: Some(p) == current, names: [p.name().into(), p.id().into()], it: p }).collect();
             match choose(&ready, &rest, "provider") {
-                Ok(p) if p.now => ui.explain(format!("Already using {}.", p.names[0])),
+                Ok(p) if p.now => explain(ui, format!("Already using {}.", p.names[0])),
                 Ok(p) => {
                     talk.agent.choose_provider(p.it);
                     changed(format!("Using {}.", p.names[0]));
                 }
-                Err(why) => ui.explain(why),
+                Err(why) => explain(ui, why),
             }
         }
         What::Update => update::check(ui),
@@ -192,7 +227,7 @@ pub fn run(ui: &Ui, command: Command) {
 
 /// Says what changed, after the new conversation that it takes has cleared the panel.
 fn changed(text: String) {
-    on_ui(move |ui| ui.explain(format!("{text} This is a new conversation.")));
+    on_ui(move |ui| explain(ui, format!("{text} This is a new conversation.")));
 }
 
 struct Choice<T> {
@@ -250,7 +285,21 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_is_a_command_of_its_own() {
+        let parse = |t: &str| parse_with(t, |w| ["tidy-desktop", "stop"].contains(&w));
+        assert_eq!(parse("/Tidy-Desktop  only PDFs"), does(What::Skill, "tidy-desktop only PDFs"));
+        assert_eq!(parse("/tidy-desktop"), does(What::Skill, "tidy-desktop"));
+        assert_eq!(parse("/tidy"), Some(Command::Unknown("tidy".into())));
+        assert_eq!(parse("/stop"), does(What::Stop, ""), "ours go first");
+        assert!(is_taken("skills") && is_taken("kb") && !is_taken("tidy-desktop"));
+        assert_eq!((of_skill("stop").as_str(), of_skill("tidy-desktop").as_str()), ("/skill stop", "/tidy-desktop"));
+        // Ours must not get in the way of the skills we recommend.
+        assert!(skills::recommended().iter().all(|s| !is_taken(&s.name)));
+    }
+
+    #[test]
     fn hints_narrow_down() {
+        let hints = known_hints;
         let count = |t| hints(t).map_or(0, |h| h.lines().count());
         assert_eq!(count("/"), KNOWN.len());
         assert_eq!(count("/h"), 2, "help and history");

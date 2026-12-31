@@ -46,6 +46,8 @@ pub struct Control {
     run: AtomicU64,
     halted: AtomicBool,
     pub busy: AtomicBool,
+    /// The user asked for something that the provider has not got yet, for example because it is still starting.
+    pub waiting: AtomicBool,
     /// True once the current turn has used the mouse or keyboard.
     pub acted: AtomicBool,
     pub confirming: AtomicBool,
@@ -79,7 +81,7 @@ impl Control {
         Control {
             run: AtomicU64::new(0),
             halted: AtomicBool::new(false),
-            busy: AtomicBool::new(false),
+            busy: AtomicBool::new(false), waiting: AtomicBool::new(false),
             acted: AtomicBool::new(false),
             confirming: AtomicBool::new(false),
             paused: AtomicBool::new(false),
@@ -145,6 +147,16 @@ impl Control {
         self.halted.store(true, SeqCst);
         self.run.fetch_add(1, SeqCst);
         self.answer(false);
+    }
+
+    /// Whether there is something that Esc stops.
+    pub fn at_work(&self) -> bool {
+        self.busy.load(SeqCst) || self.waiting.load(SeqCst)
+    }
+
+    /// For a stop before the work began, so that there is nothing to halt.
+    pub fn note_stop(&self) {
+        *self.stopped.lock().unwrap() = Some(Instant::now());
     }
 
     /// The Esc that stops the work also reaches the panel, which must not hide because of it.
