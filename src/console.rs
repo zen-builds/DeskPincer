@@ -13,6 +13,7 @@ use crate::platform::console::{self as system, Window};
 use crate::provider::{self, Provider};
 use crate::settings::{tidy_prompt, LONGEST_INSTRUCTIONS, LONGEST_PROMPT};
 use crate::shortcuts::{self, Shortcut};
+use crate::skills::{self, Shelf, Skill};
 use crate::talk::{self, Panel};
 use crate::ui::{on_ui, Ui};
 use crate::usage::{self, Usage};
@@ -151,6 +152,18 @@ fn entry(e: &Entry) -> Value {
     }
 }
 
+fn skills() -> Value {
+    let all = Shelf::open().map(|s| s.all()).unwrap_or_default();
+    let show = |s: &Skill| json!({"name": s.name, "about": s.about, "steps": s.steps});
+    let have: Vec<Skill> = all.iter().filter_map(|(_, s)| s.as_ref().ok().cloned()).collect();
+    let installed = all.iter().map(|(folder, s)| {
+        let mut row = s.as_ref().map_or_else(|e| json!({"name": folder, "problem": format!("{e:#}")}), show);
+        row["folder"] = json!(folder);
+        row
+    });
+    json!({"installed": installed.collect::<Vec<_>>(), "recommended": skills::missing(&have).iter().map(show).collect::<Vec<_>>()})
+}
+
 fn state(ui: &Ui) -> Value {
     let (talk, ctl) = (ui.talk(), ui.control());
     let settings = talk.settings.lock().unwrap().clone();
@@ -193,6 +206,7 @@ fn state(ui: &Ui) -> Value {
         "models": s.models, "model": s.model,
         "effort": settings.effort, "lowTokens": ctl.low_tokens.load(SeqCst), "context": settings.ollama_context,
         "prompt": settings.system_prompt.filter(|p| !p.trim().is_empty()), "usualPrompt": agent::usual_prompt(), "instructions": settings.instructions,
+        "skills": skills(),
         "voice": {
             "models": voice::MODELS.iter().map(|m| json!({"id": m.id, "title": m.title(), "installed": m.installed()})).collect::<Vec<_>>(),
             "model": settings.voice_model, "on": talk.is_on(), "progress": talk.progress(false),
@@ -301,6 +315,19 @@ fn obey(ui: &Ui, message: &str) {
             }
             Err(why) => console.tell(command, false, why),
         },
+        "skillInstall" | "skillSave" | "skillAdd" | "skillRemove" => {
+            if let Some(done) = change_skill(ui, command, value, &m) {
+                match done {
+                    Ok(text) => console.tell("skills", true, text),
+                    Err(e) => console.tell("skills", false, format!("{e:#}")),
+                }
+            }
+        }
+        "skillFolder" => {
+            if let Ok(shelf) = Shelf::open() {
+                let _ = apps::open_url(&shelf.folder().to_string_lossy());
+            }
+        }
         "allowAll" => trust::toggle(ui),
         "takeover" => {
             let on = !ctl.takeover.load(SeqCst);
@@ -360,6 +387,36 @@ fn obey(ui: &Ui, message: &str) {
         _ => {}
     }
     refresh(ui);
+}
+
+/// Returns what to say, or None if the user changed their mind.
+fn change_skill(ui: &Ui, command: &str, value: &str, m: &Value) -> Option<anyhow::Result<String>> {
+    let shelf = match Shelf::open() {
+        Ok(s) => s,
+        Err(e) => return Some(Err(e)),
+    };
+    let ready = |s: Skill| format!("Type “/skill {}” to use it.", s.name);
+    // Work may have begun while a window of ours was open, and then the click may not be the user's.
+    let meanwhile = || ui.control().busy.load(SeqCst).then(|| Err(anyhow::anyhow!("I began to work in the meantime, so nothing was changed. Try again when I am done.")));
+    Some(match command {
+        "skillInstall" => shelf.install(value).map(|s| format!("Installed. {}", ready(s))),
+        "skillSave" => {
+            let text = |key: &str| m[key].as_str().unwrap_or_default();
+            shelf.save(text("was"), value, text("about"), text("steps")).map(|s| format!("Saved. {}", ready(s)))
+        }
+        "skillAdd" => {
+            let from = system::pick_folder(ui)?;
+            meanwhile().unwrap_or_else(|| shelf.add(&from).map(|s| format!("Added. {}", ready(s))))
+        }
+        _ => {
+            // One of ours, unchanged, can be installed again. Anything else would be lost.
+            let ours = shelf.all().into_iter().any(|(f, s)| f == value && s.is_ok_and(|s| skills::recommended().contains(&s)));
+            if !ours && !ui.warn(&format!("Remove the skill “{value}”?"), "This deletes its text from this computer.", "Remove") {
+                return None;
+            }
+            meanwhile().unwrap_or_else(|| shelf.remove(value).map(|_| "Removed.".into()))
+        }
+    })
 }
 
 /// Tries the key or address, and only if it works saves it and uses it from now on.
@@ -458,7 +515,7 @@ mod tests {
 
     #[test]
     fn the_ai_cannot_change_how_it_works() {
-        for c in ["provider", "model", "connect", "forget", "takeover", "shortcut", "autoUpdate", "systemPrompt", "instructions", "something new"] {
+        for c in ["provider", "model", "connect", "forget", "takeover", "shortcut", "autoUpdate", "systemPrompt", "instructions", "skillInstall", "skillSave", "skillAdd", "skillRemove", "something new"] {
             assert!(is_change(c), "{c}");
         }
         assert!(!is_change("stop") && !is_change("send"));

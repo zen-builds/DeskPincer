@@ -10,6 +10,7 @@ use objc2::{msg_send, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use wry::{WebView, WebViewBuilder};
 
@@ -93,6 +94,21 @@ impl Window {
     pub fn run(&self, script: &str) {
         let _ = self.page.evaluate_script(script);
     }
+}
+
+/// Asks the user for a folder. Waits for the answer.
+pub fn pick_folder(ui: &Ui) -> Option<PathBuf> {
+    let ask = NSOpenPanel::openPanel(ui.mtm);
+    ask.setCanChooseDirectories(true);
+    ask.setCanChooseFiles(false);
+    // Other programs keep their skills in hidden folders, such as .claude.
+    ask.setShowsHiddenFiles(true);
+    // Without a Dock icon, the app does not come to the front by itself.
+    NSApplication::sharedApplication(ui.mtm).activate();
+    if ask.runModal() != NSModalResponseOK {
+        return None;
+    }
+    ask.URLs().firstObject()?.path().map(|p| PathBuf::from(p.to_string()))
 }
 
 /// What macOS does not let us do yet, with the position to give to `open_access`.

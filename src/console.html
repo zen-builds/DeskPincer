@@ -86,6 +86,11 @@ button.text:hover { text-decoration: underline; }
 .gap { flex: 1; }
 .head { display: flex; align-items: center; margin-bottom: 10px; min-height: 34px; }
 
+#picks { margin-bottom: 8px; max-height: 210px; overflow-y: auto; flex: none; }
+#picks button { display: block; width: 100%; padding: 8px 14px; text-align: left; }
+#picks button:hover, #picks button:focus-visible { background: var(--soft); }
+.steps { padding: 0 14px 14px; white-space: pre-wrap; font-size: 13px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+
 .you { margin: 14px 0 12px auto; max-width: 80%; width: fit-content; padding: 9px 14px; border-radius: 12px; background: var(--soft); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply { margin: 12px 0; overflow-wrap: anywhere; }
 .reply > * + * { margin-top: 8px; }
@@ -155,6 +160,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
   <button class="go" data-to="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
   <button class="go" data-to="models"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/><path d="M10 2v4M14 2v4M10 18v4M14 18v4M2 10h4M2 14h4M18 10h4M18 14h4"/></svg>Models</button>
   <button class="go" data-to="instructions"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9 11h6M9 15h6"/></svg>Instructions</button>
+  <button class="go" data-to="skills"><svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>Skills</button>
   <button class="go" data-to="voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Voice</button>
   <button class="go" data-to="safety"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>Safety</button>
   <button class="go" data-to="usage"><svg viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Usage</button>
@@ -174,6 +180,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
         <div class="ideas" id="ideas"></div>
       </div>
       <div id="talk" hidden></div>
+      <div class="box" id="picks" hidden></div>
       <div class="ask">
         <textarea id="ask" aria-label="Your request" placeholder="Ask for anything you would do yourself"></textarea>
         <div>
@@ -216,6 +223,27 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
     <textarea class="long" id="prompt" rows="16" aria-label="System prompt"></textarea>
     <div class="line"><button class="btn main" id="promptSave">Save</button><button class="btn" id="promptUsual">Restore default</button><span class="fine" id="promptState"></span></div>
     <div class="said" id="promptSaid" role="status" hidden></div>
+  </div></section>
+
+  <section id="skills" hidden><div class="in">
+    <h1>Skills</h1><p>Tasks to do again and again. Type /skill and a name wherever you ask me something.</p>
+    <div class="said" id="skillSaid" role="status" style="margin-top:14px" hidden></div>
+    <div id="skillList">
+      <h2>Installed</h2><div class="box" id="skillMine"></div>
+      <div class="line" style="margin-top:10px"><button class="btn main" id="skillNew">New skill</button><button class="btn" id="skillAdd">Add from folder…</button><button class="btn" id="skillFolder">Open folder</button></div>
+      <p class="fine" style="margin-top:10px">A folder with a SKILL.md, as Claude Code and Codex use, works here too. I follow a skill like a request from you, so read it first if someone else wrote it.</p>
+      <div id="skillMoreBox"><h2>Recommended</h2><div class="box" id="skillMore"></div></div>
+    </div>
+    <div id="skillForm" hidden>
+      <h2 id="skillTitle"></h2>
+      <label class="fine" for="skillName">Name, as you type it after /skill</label>
+      <input type="text" id="skillName" maxlength="40" spellcheck="false" placeholder="weekly-report">
+      <label class="fine" for="skillAbout" style="display:block;margin-top:12px">What it does, for the list</label>
+      <input type="text" id="skillAbout" placeholder="Fills in the weekly report">
+      <label class="fine" for="skillSteps" style="display:block;margin-top:12px">Steps</label>
+      <textarea class="long" id="skillSteps" rows="13" placeholder="1. Open the sheet “Hours” in Excel.&#10;2. Copy this week’s total into the report in Word.&#10;3. Save it, but do not send it."></textarea>
+      <div class="line"><button class="btn main" id="skillSave">Save</button><button class="btn" id="skillCancel">Cancel</button></div>
+    </div>
   </div></section>
 
   <section id="voice" hidden><div class="in">
@@ -304,7 +332,20 @@ for (const b of document.querySelectorAll('[data-to]')) b.addEventListener('clic
 // Home
 const IDEAS = ['Tidy up my desktop into folders', 'Summarise the page I have open', 'Show me where to change the font', 'Make this photo look better'];
 $('ideas').append(...IDEAS.map(t => el('button', { onclick: () => { $('ask').value = t; $('ask').focus(); typed(); } }, t)));
-const typed = () => { const a = $('ask'); a.style.height = '46px'; a.style.height = Math.min(150, Math.max(46, a.scrollHeight)) + 'px'; $('send').disabled = !a.value.trim(); };
+const typed = () => { const a = $('ask'); a.style.height = '46px'; a.style.height = Math.min(150, Math.max(46, a.scrollHeight)) + 'px'; $('send').disabled = !a.value.trim(); picks(); };
+/** Puts `/skill name` into the text field, so that the user can add to it. */
+const useSkill = name => { go('home'); $('ask').value = '/skill ' + name + ' '; $('ask').focus(); typed(); };
+/** While `/skill` is being typed: the ones it could become. */
+function picks() {
+  const m = /^\/skills?(?:\s+(\S*))?$/i.exec($('ask').value.trimStart());
+  const { installed, recommended } = state ? state.skills : { installed: [], recommended: [] };
+  const wanted = m && (m[1] || '').toLowerCase();
+  const found = m ? [...installed.filter(s => !s.problem), ...recommended.map(s => ({ ...s, ours: true }))].filter(s => s.name.startsWith(wanted)) : [];
+  $('picks').hidden = !m;
+  if (!m || !changed('picks', [wanted, found])) return;
+  $('picks').replaceChildren(...found.map(s => el('button', { onclick: () => useSkill(s.name) }, el('b', {}, s.name), el('span', { class: 'fine' }, (s.ours ? ' Recommended. ' : ' ') + s.about))));
+  if (!found.length) $('picks').append(el('button', { onclick: () => go('skills') }, wanted ? 'No skill starts with “' + wanted + '”. See them all' : 'No skills available. Make one'));
+}
 const ask = () => { const t = $('ask').value.trim(); if (!t) return; send('send', t); $('ask').value = ''; typed(); };
 $('ask').addEventListener('input', typed);
 $('ask').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } });
@@ -474,6 +515,40 @@ function instructions(s) {
   $('promptUsual').disabled = $('prompt').value.trim() === s.usualPrompt.trim();
 }
 
+// Skills
+let editing = null, saving = false, reading = null;
+function edit(skill) {
+  editing = skill; saving = false;
+  $('skillName').value = skill.name || ''; $('skillAbout').value = skill.about || ''; $('skillSteps').value = skill.steps || '';
+  $('skillTitle').textContent = skill.folder ? 'Edit skill' : 'New skill';
+  send('seen'); skills(state); $(skill.folder ? 'skillSteps' : 'skillName').focus();
+}
+const complete = () => { $('skillSave').disabled = !$('skillName').value.trim() || !$('skillSteps').value.trim(); };
+for (const id of ['skillName', 'skillSteps']) $(id).addEventListener('input', complete);
+$('skillNew').addEventListener('click', () => edit({}));
+$('skillAdd').addEventListener('click', () => send('skillAdd'));
+$('skillFolder').addEventListener('click', () => send('skillFolder'));
+$('skillCancel').addEventListener('click', () => { editing = null; send('seen'); skills(state); });
+$('skillSave').addEventListener('click', () => { saving = true; send('skillSave', $('skillName').value, { was: editing.folder || '', about: $('skillAbout').value, steps: $('skillSteps').value }); });
+function skills(s) {
+  const n = s.notice && s.notice.about === 'skills' ? s.notice : null;
+  // It stays open until the text is safe.
+  if (saving && n) { if (n.ok) editing = null; saving = false; }
+  $('skillSaid').hidden = !n;
+  if (n) { $('skillSaid').textContent = n.text; $('skillSaid').className = 'said' + (n.ok ? ' ok' : ''); }
+  $('skillList').hidden = !!editing; $('skillForm').hidden = !editing;
+  complete(); picks();
+  if (!changed('skills', [s.skills, reading])) return;
+  const btn = (title, onclick, more = '') => el('button', { class: 'btn ' + more, onclick }, title);
+  const row = (s, id, ...buttons) => el('div', {}, el('div', { class: 'row' }, el('div', { class: 'what' }, el('b', {}, s.name), el('small', {}, s.problem || s.about)), ...buttons), reading === id ? el('div', { class: 'steps' }, s.steps) : null);
+  $('skillMine').replaceChildren(...s.skills.installed.map(k => row(k, null,
+    k.problem ? null : btn('Use', () => useSkill(k.name)), k.problem ? null : btn('Edit', () => edit(k)), btn('Remove', () => send('skillRemove', k.folder), 'red'))));
+  if (!s.skills.installed.length) $('skillMine').append(el('div', { class: 'row' }, el('div', { class: 'what' }, el('small', {}, 'None yet. Install one below, or make your own.'))));
+  $('skillMoreBox').hidden = !s.skills.recommended.length;
+  $('skillMore').replaceChildren(...s.skills.recommended.map(k => row(k, k.name,
+    btn(reading === k.name ? 'Hide' : 'Preview', () => { reading = reading === k.name ? null : k.name; skills(state); }), btn('Install', () => send('skillInstall', k.name)))));
+}
+
 // Voice
 const LANGUAGES = [['auto', 'Work it out'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['nl', 'Dutch'], ['en', 'English'], ['fr', 'French'], ['de', 'German'], ['hi', 'Hindi'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['es', 'Spanish'], ['tr', 'Turkish'], ['uk', 'Ukrainian']];
 $('input').addEventListener('change', e => send('input', e.target.value));
@@ -575,7 +650,7 @@ addEventListener('keydown', e => {
 let toast;
 function show(s) {
   state = s;
-  home(s); models(s); instructions(s); voice(s); safety(s); usage(s); settings(s);
+  home(s); models(s); instructions(s); skills(s); voice(s); safety(s); usage(s); settings(s);
   if (s.notice && s.notice.about === 'busy') {
     $('toast').textContent = s.notice.text; $('toast').hidden = false;
     clearTimeout(toast); toast = setTimeout(() => { $('toast').hidden = true; send('seen'); }, 5000);

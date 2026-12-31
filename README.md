@@ -34,6 +34,7 @@ And it stays yours to control:
 
 - **Any AI.** Use the plan you already have through [Claude Code, Codex, Copilot and others](#apps-you-are-signed-in-to), [your own API key](#your-own-api-key), or a free model on your own computer with [Ollama](#ollama).
 - **Private voice.** Speech becomes text [on your computer](#voice), and the sound is never sent.
+- **Repeats what you do often.** Save a task as a [skill](#skills) and start it with `/skill`.
 - **Asks first.** It checks with you before it [sends, buys or deletes](#safety), and Esc stops it at any time.
 - **No middleman.** No DeskPincer account, server or analytics.
 
@@ -134,6 +135,22 @@ Under **Instructions** in the control panel you can tell the AI how you want it 
 
 Longer texts use more tokens. [Low token usage](#usage-and-tokens) adds a few lines of its own to either prompt.
 
+### Skills
+
+A skill is a task you want done again and again, saved under a name. Type `/skill` and a space to see yours and the recommended ones, narrow the list by typing, and add what is special this time:
+
+```text
+/skill side-by-side Notes and Safari
+```
+
+The beginning of a name is enough if only one skill starts with it. Under **Skills** in the control panel you can:
+
+- **Install a recommended one**, after a look at what it does: `tidy-desktop`, `clean-downloads`, `summarise-this`, `check-writing`, `inbox-overview` and `side-by-side`. Using one with `/skill` installs it too.
+- **Make your own** with a name and steps in plain words, or change one you have.
+- **Add one from a folder** with a `SKILL.md`, the format that Claude Code, Codex and others use. DeskPincer takes only the text of that file. It has no shell, so skills that need scripts or a terminal will not work as they are.
+
+DeskPincer follows a skill like a request from you, so read one that someone else wrote before you use it. The [safety rules](#safety) stay on. The AI sees a skill only when you use it, so having many costs no tokens. They are kept in `skills` in the [settings folder](#settings), one folder each.
+
 ## Providers
 
 Choose who does the thinking under **Models** in the control panel, or under **Provider** in the icon's menu. Changing the provider or the model starts a new conversation. Pick a model that understands pictures, because it has to see the screen. One that cannot goes by the text of the window alone.
@@ -204,7 +221,7 @@ An amber edge around the screen means it has the mouse. You share one pointer, s
 
 ### Commands
 
-Type `/` in the small panel to see these. They also work where you type in the control panel, and never go to the AI.
+Type `/` in the small panel to see these. They also work where you type in the control panel. Only `/skill` sends something to the AI.
 
 | Command           | What it does                                                                  |
 | ----------------- | ----------------------------------------------------------------------------- |
@@ -215,6 +232,7 @@ Type `/` in the small panel to see these. They also work where you type in the c
 | `/usage`          | Shows or hides limits and tokens                                              |
 | `/model opus`     | Uses another model. Part of the name is enough, and `/model` alone lists them |
 | `/provider codex` | Uses another provider that is ready, or lists them                            |
+| `/skill name`     | Does a [skill](#skills), with anything you add after its name, or lists them  |
 | `/voice`          | Turns the microphone on or off. Also `/mic`                                   |
 | `/low`            | Turns low token usage on or off                                               |
 | `/update`         | Looks for a new version                                                       |
@@ -322,6 +340,7 @@ DeskPincer itself runs on your computer, but the AI usually does not. To decide 
 | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | What you type, or say once it is turned into text, with the name of the app and the title of the window you are in           | **Sent to the provider**                                                                                                                                                                                                                                                                             |
 | The system prompt, with your [additional instructions](#instructions)                                                        | **Sent to the provider** with every request. Also saved in the settings file, so do not put passwords in it                                                                                                                                                                                          |
+| The steps of a [skill](#skills), and what you add to them                                                                    | **Sent to the provider** when you use the skill. The skills themselves are kept in the [settings folder](#settings)                                                                                                                                                                                  |
 | Screenshots of the front window and whatever is over or close around it, or of the whole display with everything on it       | **Sent to the provider**                                                                                                                                                                                                                                                                             |
 | Text from the front window: its app, title, buttons, fields and what is in them                                              | **Sent to the provider**                                                                                                                                                                                                                                                                             |
 | The sound of your voice                                                                                                      | Stays local. Kept in memory while it is turned into text, never saved                                                                                                                                                                                                                                |
@@ -550,6 +569,7 @@ Contributions are welcome. The `master` branch is protected, so changes go in th
 | `speech.rs`                  | Reads replies out, with voices that users can add                                                                                                                                                                                                                                                                                                                                                                      |
 | `console.rs`, `console.html` | The control panel, and the page it shows                                                                                                                                                                                                                                                                                                                                                    |
 | `commands.rs`                | What starts with a slash, such as `/clear`                                                                                                                                                                                                                                                                                                                                                  |
+| `skills.rs`, `skills/`       | The tasks users save for `/skill`, and the ones we recommend                                                                                                                                                                                                                                                                                                                                |
 | `talk.rs`                    | What the panel does with the microphone                                                                                                                                                                                                                                                                                                                                                     |
 | `history.rs`                 | The conversation so far                                                                                                                                                                                                                                                                                                                                                                     |
 | `guard.rs`                   | What needs a yes, and what is refused                                                                                                                                                                                                                                                                                                                                                       |

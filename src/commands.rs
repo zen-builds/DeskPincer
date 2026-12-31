@@ -2,6 +2,7 @@
 //! Everything here runs on the UI's thread.
 
 use crate::console;
+use crate::skills::{self, Shelf};
 use crate::talk::{self, Panel};
 use crate::ui::{on_ui, Ui};
 use crate::update;
@@ -17,6 +18,7 @@ pub enum What {
     Usage,
     Model,
     Provider,
+    Skill,
     Voice,
     Low,
     Update,
@@ -37,7 +39,7 @@ const fn known(what: What, name: &'static str, also: &'static [&'static str], ta
     Known { what, name, also, takes, about }
 }
 
-const KNOWN: [Known; 12] = [
+const KNOWN: [Known; 13] = [
     known(What::Panel, "panel", &["settings"], None, "Open the control panel"),
     known(What::Clear, "clear", &["new"], None, "Start a new conversation"),
     known(What::Stop, "stop", &[], None, "Stop the work, like Esc"),
@@ -45,6 +47,7 @@ const KNOWN: [Known; 12] = [
     known(What::Usage, "usage", &[], None, "Show or hide limits and tokens"),
     known(What::Model, "model", &["models"], Some("name"), "Use another model, or list them"),
     known(What::Provider, "provider", &["providers"], Some("name"), "Use another provider, or list them"),
+    known(What::Skill, "skill", &["skills"], Some("name"), "Do a task you saved, or list them"),
     known(What::Voice, "voice", &["mic"], None, "Turn the microphone on or off"),
     known(What::Low, "low", &[], None, "Turn low token usage on or off"),
     known(What::Update, "update", &[], None, "Look for a new version"),
@@ -81,6 +84,9 @@ pub fn hints(typed: &str) -> Option<String> {
     let word = typed.strip_prefix('/')?.to_lowercase();
     // Once something follows, only a command that takes it is still one.
     let (start, over) = word.split_once(char::is_whitespace).map_or((word.as_str(), false), |(w, _)| (w, true));
+    if matches!(start, "skill" | "skills") {
+        return Some(skills::hints(&word[start.len()..]));
+    }
     let fits = |k: &&Known| {
         let mut names = k.also.iter().chain([&k.name]);
         if over { k.takes.is_some() && names.any(|n| *n == start) } else { names.any(|n| n.starts_with(start)) }
@@ -128,6 +134,14 @@ pub fn run(ui: &Ui, command: Command) {
         }
         What::History => ui.toggle_history(),
         What::Usage => ui.toggle_usage(),
+        What::Skill => match Shelf::open().map_err(|e| format!("{e:#}")).and_then(|s| s.choose(&rest)) {
+            Ok((skill, details)) => {
+                // The AI needs the keyboard for the app underneath. `agent.rs` puts in the steps.
+                ui.let_go();
+                ui.send(format!("/skill {} {details}", skill.name).trim_end().into());
+            }
+            Err(why) => ui.explain(why),
+        },
         What::Voice => talk::press(ui),
         What::Low => {
             let on = !ctl.low_tokens.load(SeqCst);
@@ -220,6 +234,7 @@ mod tests {
         assert_eq!(parse("  /CLEAR "), does(What::Clear, ""));
         assert_eq!(parse("/new"), does(What::Clear, ""));
         assert_eq!(parse("/model  opus 5"), does(What::Model, "opus 5"));
+        assert_eq!(parse("/skill tidy-desktop Only PDFs"), does(What::Skill, "tidy-desktop Only PDFs"));
         assert_eq!(parse("/"), does(What::Help, ""));
         assert_eq!(parse("/clera"), Some(Command::Unknown("clera".into())));
         for request in ["clear", "", "/clear the table", "/etc/hosts", "/Users/me/a.txt open this", "/tmp is full", "/ is a slash", "what does /clear do"] {
@@ -234,6 +249,7 @@ mod tests {
         assert_eq!(count("/h"), 2, "help and history");
         assert_eq!(hints("/ne").unwrap(), "- **/clear**: Start a new conversation");
         assert_eq!(count("/model op"), 1);
+        assert_eq!(hints("/skil").unwrap(), "- **/skill** name: Do a task you saved, or list them");
         for none in ["", "hi", "/clear the", "/Users/me", "/xyz"] {
             assert_eq!(count(none), 0, "{none}");
         }

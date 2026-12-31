@@ -9,13 +9,16 @@ use crate::talk::Panel as _;
 use anyhow::{Context, Result};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
 use std::num::NonZeroIsize;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering::SeqCst;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_FORCESHOWHIDDEN, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wry::{WebContext, WebView, WebViewBuilder};
 
@@ -147,6 +150,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         _ => {}
     }
     DefWindowProcW(hwnd, message, wp, lp)
+}
+
+/// Asks the user for a folder. Waits for the answer.
+pub fn pick_folder(ui: &Ui) -> Option<PathBuf> {
+    unsafe {
+        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        ask.SetOptions(ask.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_FORCESHOWHIDDEN).ok()?;
+        // This fails if the user closes it, too.
+        ask.Show(ui.console().window().map(|w| w.hwnd)).ok()?;
+        let path = ask.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string();
+        CoTaskMemFree(Some(path.0 as *const _));
+        text.ok().map(PathBuf::from)
+    }
 }
 
 /// Windows has no permissions to grant.
