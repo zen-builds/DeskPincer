@@ -16,6 +16,7 @@ mod scene;
 mod secrets;
 mod shortcuts;
 mod settings;
+mod skills;
 mod speech;
 mod talk;
 mod takeover;

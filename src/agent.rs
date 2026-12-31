@@ -341,6 +341,7 @@ impl Agent {
     }
 
     pub fn send(self: &Arc<Self>, text: String) {
+        let text = crate::skills::expand(text);
         {
             let mut waiting = self.waiting.lock().unwrap();
             waiting.push(text);
