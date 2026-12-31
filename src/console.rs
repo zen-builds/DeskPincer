@@ -20,7 +20,7 @@ use crate::usage::{self, Usage};
 use crate::{agent, apps, mic, process, secrets, speech, trust, update, voice};
 use serde_json::{json, Value};
 use std::cell::{OnceCell, RefCell};
-use crate::knowledge::chunk::Rule;
+use crate::knowledge::{chunk::Rule, source};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
@@ -43,6 +43,8 @@ struct Shown {
     connecting: Option<Provider>,
     /// Folders the user picked, until they say how to index them.
     adding: Vec<PathBuf>,
+    /// The source the user looks at, and how many there were. The page asks for it once, because it can be large.
+    source: (usize, Value),
 }
 
 #[derive(Default)]
@@ -133,6 +135,33 @@ pub fn make_way() {
         });
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
+}
+
+/// Shows the document that a citation leads to, with the cited words marked.
+pub fn show_source(ui: &Ui, link: &str) {
+    if !ui.console().is_visible() {
+        open(ui);
+    }
+    let Some((number, quote)) = markdown::source(link) else { return };
+    let source = match ui.talk().agent.knowledge.source(number) {
+        Ok(s) => s,
+        Err(e) => {
+            ui.console().tell("busy", false, format!("{e:#}"));
+            return refresh(ui);
+        }
+    };
+    // A long PDF takes a moment.
+    std::thread::spawn(move || {
+        let mut view = source::view(&source, &quote);
+        view["number"] = json!(number.to_string());
+        on_ui(move |ui| {
+            {
+                let shown = &mut ui.console().shown.borrow_mut().source;
+                *shown = (shown.0 + 1, view);
+            }
+            refresh(ui);
+        });
+    });
 }
 
 /// The icon was clicked.
@@ -228,7 +257,7 @@ fn state(ui: &Ui) -> Value {
         "effort": settings.effort, "lowTokens": ctl.low_tokens.load(SeqCst), "context": settings.ollama_context,
         "prompt": settings.system_prompt.filter(|p| !p.trim().is_empty()), "usualPrompt": agent::usual_prompt(), "instructions": settings.instructions,
         "skills": skills(),
-        "knowledge": talk.agent.knowledge.state(), "adding": s.adding,
+        "knowledge": talk.agent.knowledge.state(), "adding": s.adding, "source": s.source.0,
         "voice": {
             "models": voice::MODELS.iter().map(|m| json!({"id": m.id, "title": m.title(), "installed": m.installed()})).collect::<Vec<_>>(),
             "model": settings.voice_model, "on": talk.is_on(), "progress": talk.progress(false),
@@ -251,7 +280,7 @@ fn state(ui: &Ui) -> Value {
 
 /// Whether a command changes how the AI works. While it works, it could be the one that clicks.
 fn is_change(command: &str) -> bool {
-    !matches!(command, "ready" | "hide" | "send" | "stop" | "new" | "site" | "link" | "microphone" | "access" | "quit" | "seen")
+    !matches!(command, "ready" | "hide" | "send" | "stop" | "new" | "site" | "link" | "microphone" | "access" | "quit" | "seen" | "source" | "sourceGet" | "sourceOpen")
 }
 
 /// Does what the page asks for.
@@ -311,6 +340,24 @@ fn obey(ui: &Ui, message: &str) {
         "link" => {
             if let Some(url) = markdown::safe_link(value) {
                 let _ = apps::open_url(&url);
+            }
+        }
+        "source" => return show_source(ui, value),
+        "sourceGet" => {
+            if let Some(w) = console.window.get() {
+                w.run(&format!("source({})", console.shown.borrow().source.1));
+            }
+            return;
+        }
+        "sourceOpen" => {
+            let done = talk.agent.knowledge.source(value.parse().unwrap_or(0)).and_then(|s| {
+                if !s.path.is_file() {
+                    anyhow::bail!("This document is no longer there.");
+                }
+                if source::opens(&s.path) { apps::open_url(&s.path.to_string_lossy()) } else { apps::reveal(&s.path) }
+            });
+            if let Err(e) = done {
+                console.tell("busy", false, format!("{e:#}"));
             }
         }
         "provider" => {

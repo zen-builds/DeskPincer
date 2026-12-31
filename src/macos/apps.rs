@@ -128,6 +128,14 @@ pub fn open_url(url: &str) -> Result<()> {
     Ok(())
 }
 
+/// Shows a file in its folder.
+pub fn reveal(path: &std::path::Path) -> Result<()> {
+    if !Command::new("/usr/bin/open").arg("-R").arg(path).status()?.success() {
+        bail!("Finder could not show that file.");
+    }
+    Ok(())
+}
+
 struct Shown {
     pid: i32,
     layer: i64,

@@ -155,7 +155,9 @@ define_class!(
         #[unsafe(method(textView:clickedOnLink:atIndex:))]
         fn clicked_link(&self, _: &NSTextView, link: &AnyObject, _: usize) -> bool {
             let address = link.downcast_ref::<NSURL>().and_then(|u| u.absoluteString()).map(|s| s.to_string());
-            if let Some(url) = address.and_then(|a| markdown::safe_link(&a)).and_then(|a| NSURL::URLWithString(&NSString::from_str(&a))) {
+            if let Some(link) = address.clone().filter(|a| markdown::source(a).is_some()) {
+                on_ui(move |ui| console::show_source(ui, &link));
+            } else if let Some(url) = address.and_then(|a| markdown::safe_link(&a)).and_then(|a| NSURL::URLWithString(&NSString::from_str(&a))) {
                 NSWorkspace::sharedWorkspace().openURL(&url);
             }
             true
@@ -619,7 +621,9 @@ fn styled(mtm: MainThreadMarker, text: &str, more: bool) -> Retained<NSMutableAt
                 }
                 if let Some(url) = span.link.as_deref().and_then(|l| NSURL::URLWithString(&NSString::from_str(l))) {
                     set(NSLinkAttributeName, &url);
-                    set(NSToolTipAttributeName, &NSString::from_str(span.link.as_deref().unwrap_or_default()));
+                    let link = span.link.as_deref().unwrap_or_default();
+                    let cited = markdown::source(link).map(|(_, quote)| if quote.is_empty() { "Show this in the document".into() } else { format!("“{quote}”") });
+                    set(NSToolTipAttributeName, &NSString::from_str(cited.as_deref().unwrap_or(link)));
                 }
             }
             all.appendAttributedString(&part);

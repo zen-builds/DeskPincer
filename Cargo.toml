@@ -1,6 +1,6 @@
 [package]
 name = "deskpincer"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 description = "Tell an AI what to do on your computer, and watch it happen."
 license = "MIT"
@@ -35,6 +35,7 @@ dispatch2 = "0.3"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
+objc2-pdf-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-quartz-core = "0.3"

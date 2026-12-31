@@ -35,12 +35,16 @@ struct Head {
 }
 
 /// Raise this when the same document would be split or read in another way.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 impl Index {
     pub fn load(file: &Path) -> Option<Self> {
         let mut lines = BufReader::new(std::fs::File::open(file).ok()?).lines();
-        let head: Head = serde_json::from_str(&lines.next()?.ok()?).ok().filter(|h: &Head| h.version == VERSION)?;
+        let head: Head = serde_json::from_str::<Head>(&lines.next()?.ok()?).ok()?;
+        if head.version != VERSION {
+            // The documents have to be read again, but the AI need not be asked again how to split them.
+            return Some(Index { made_with: head.made_with, plan: head.plan, docs: BTreeMap::new() });
+        }
         let docs = lines.map_while(Result::ok).filter_map(|l| serde_json::from_str::<Doc>(&l).ok()).map(|d| (d.name.clone(), Arc::new(d))).collect();
         Some(Index { made_with: head.made_with, plan: head.plan, docs })
     }

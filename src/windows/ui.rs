@@ -1414,7 +1414,8 @@ impl Ui {
             picked.0
         };
         if picked == 1 {
-            self.copy(&text);
+            // The address of a source means nothing anywhere else.
+            self.copy(&markdown::each_source(&text, |name, _, _| name.into()));
         }
         self.let_go();
     }
@@ -1655,8 +1656,12 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: L
                 let pressed = ui.pressed.take();
                 if let Some(b) = ui.button_at(lp).filter(|b| Some(*b) == pressed) {
                     ui.click(b);
-                } else if let Some(url) = ui.link_at(lp).filter(|_| pressed.is_none()).and_then(|l| markdown::safe_link(&l)) {
-                    let _ = apps::open_url(&url);
+                } else if let Some(link) = ui.link_at(lp).filter(|_| pressed.is_none()) {
+                    if markdown::source(&link).is_some() {
+                        on_ui(move |ui| console::show_source(ui, &link));
+                    } else if let Some(url) = markdown::safe_link(&link) {
+                        let _ = apps::open_url(&url);
+                    }
                 }
             });
             return zero;

@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-cargo build --release
+# The compiler writes the paths of source files into the program, and with them the user's name.
+RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" cargo build --release
 app=dist/DeskPincer.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

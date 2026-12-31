@@ -47,6 +47,9 @@ pub struct Chunk {
     /// 0 if the document has no pages.
     #[serde(default)]
     pub page: u32,
+    /// The page it ends on.
+    #[serde(default)]
+    pub last: u32,
     pub line: u32,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "packed")]
@@ -282,6 +285,11 @@ fn units(text: &str, rule: &Rule) -> Vec<Unit> {
     out
 }
 
+/// “page 2” or “pages 2–3”.
+pub fn pages(first: u32, last: u32) -> String {
+    if last > first { format!("pages {first}–{last}") } else { format!("page {first}") }
+}
+
 /// The last words of a passage, for the next one to begin with.
 fn tail(text: &str, most: usize) -> String {
     let mut out: Vec<&str> = vec![];
@@ -326,6 +334,9 @@ pub fn split(text: &str, rule: &Rule, table: bool) -> Vec<Chunk> {
         if !fresh && !unit.text.trim().is_empty() {
             (now.title, now.page, now.line, fresh) = (title.clone(), unit.page, unit.line, true);
         }
+        if !unit.text.trim().is_empty() {
+            now.last = unit.page;
+        }
         now.text += &unit.text;
     }
     if fresh {
@@ -362,6 +373,9 @@ mod tests {
         let c = split(&text, &Rule::new(Split::Headings, 400, 100), false);
         assert_eq!(c.iter().map(|c| (c.title.as_str(), c.page, c.line)).collect::<Vec<_>>(), [("Rent", 1, 1), ("Deposit", 1, 5), ("Notice", 2, 8)]);
         assert!(c[1].text.starts_with("## Deposit"), "nothing of the section before");
+        // Short pages stay together, and the passage knows all of them.
+        let c = split("One.\n\u{c}Two.\n\u{c}Three.\n\u{c}\n", &Rule::new(Split::Paragraphs, 400, 0), false);
+        assert_eq!(c.iter().map(|c| pages(c.page, c.last)).collect::<Vec<_>>(), ["pages 1–3"]);
         // By length, the next one begins with the end of the last.
         let c = split(&"one two three four five six ".repeat(40), &Rule::new(Split::Fixed, 200, 50), false);
         let end: String = c[0].text.chars().skip(long(&c[0].text) - 20).collect();
