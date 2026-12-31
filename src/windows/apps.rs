@@ -475,6 +475,15 @@ pub fn open_url(url: &str) -> Result<()> {
     with_shell(move || shell_open(&url))
 }
 
+/// Shows a file in its folder.
+pub fn reveal(path: &std::path::Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    // Explorer wants the quotation marks around the path alone. A path cannot have any itself.
+    let path = path.to_string_lossy().replace('/', "\\");
+    std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

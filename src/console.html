@@ -9,7 +9,7 @@
   color-scheme: light dark;
   --frame: #e8f1ed; --card: #ffffff; --raised: #ffffff; --soft: #f4f7f6; --line: #e2e9e6; --edge: #cfd9d5;
   --ink: #0f1a2a; --text: #26313f; --muted: #5f6c7b; --button: #0f1a2a; --on-button: #ffffff;
-  --accent: #4350e6; --accent-soft: #eceefe; --pill: #f1f5f4; --chosen: #ffffff; --good: #0c7a4e; --good-soft: #ddf6ea; --bad: #b3261e; --bad-soft: #fdecea; --warn: #8a5300; --warn-soft: #fff3dc;
+  --accent: #4350e6; --accent-soft: #eceefe; --pill: #f1f5f4; --chosen: #ffffff; --good: #0c7a4e; --good-soft: #ddf6ea; --bad: #b3261e; --bad-soft: #fdecea; --warn: #8a5300; --warn-soft: #fff3dc; --mark: #ffd84d; --mark-soft: #fff4c4;
   --mint: linear-gradient(135deg, #8ff5c2, #8be4fb);
   --shadow: 0 1px 2px rgba(20,45,40,.05), 0 8px 24px rgba(20,45,40,.06);
 }
@@ -17,7 +17,7 @@
   :root {
     --frame: #151a1b; --card: #1d2324; --raised: #252c2d; --soft: #242b2c; --line: #2e3738; --edge: #414c4d;
     --ink: #f1f6f4; --text: #d8e0de; --muted: #9aa8a6; --button: #eef5f2; --on-button: #10191a;
-    --accent: #a3abff; --accent-soft: #2a2f52; --pill: #333d3e; --chosen: #465253; --good: #7ee2b4; --good-soft: #1b3a2e; --bad: #ff9d94; --bad-soft: #41211f; --warn: #ffcd7d; --warn-soft: #3b2e17;
+    --accent: #a3abff; --accent-soft: #2a2f52; --pill: #333d3e; --chosen: #465253; --good: #7ee2b4; --good-soft: #1b3a2e; --bad: #ff9d94; --bad-soft: #41211f; --warn: #ffcd7d; --warn-soft: #3b2e17; --mark: #f2c94c; --mark-soft: #40391f;
     --shadow: 0 1px 2px rgba(0,0,0,.3);
   }
 }
@@ -110,6 +110,20 @@ input[type=number] { width: 92px; padding: 7px 10px; border-radius: 9px; border:
 .reply code, .reply pre { font: 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--soft); border-radius: 5px; padding: 1px 5px; }
 .reply pre { padding: 10px 12px; white-space: pre-wrap; }
 .reply hr { border: 0; border-top: 1px solid var(--line); }
+.cite { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 7px; margin: 0 1px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 560; line-height: 20px; vertical-align: baseline; }
+.cite:hover { text-decoration: underline; }
+.cite svg { width: 12px; height: 12px; }
+#source .head { gap: 8px; }
+#source .in { max-width: 760px; }
+#sourceNote { margin-top: 14px; background: var(--warn-soft); color: var(--warn); }
+#sourceText { margin-top: 18px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; -webkit-user-select: text; user-select: text; }
+#sourceText .fine { white-space: normal; }
+mark { color: inherit; background: var(--mark-soft); border-radius: 3px; padding: 1px 0; }
+mark.strong { background: var(--mark); color: #1b1600; box-shadow: 0 0 0 2px var(--mark); }
+#sourcePage { position: relative; margin-top: 18px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; }
+#sourcePage img { display: block; width: 100%; }
+#sourcePage i { position: absolute; mix-blend-mode: multiply; background: #fff6cf; }
+#sourcePage i.strong { background: #ffd84d; border-radius: 2px; }
 .step { font-size: 12.5px; color: var(--muted); padding: 2px 0; overflow-wrap: anywhere; }
 .divider { text-align: center; font-size: 12px; color: var(--muted); margin: 16px 0; }
 
@@ -165,6 +179,7 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
 </style>
 </head>
 <body>
+<template id="fileIcon"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9 11h6M9 15h6"/></svg></template>
 <nav>
   <div class="brand"><i><img alt="" src="{{MARK}}"></i>DeskPincer</div>
   <button class="go" data-to="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</button>
@@ -205,6 +220,14 @@ th { font-size: 12.5px; color: var(--muted); } td { border-top: 1px solid var(--
       </div>
     </div>
   </section>
+
+  <section id="source" hidden><div class="in">
+    <div class="head"><button class="btn" id="sourceBack">Back to the answer</button><div class="gap"></div><button class="btn" id="sourceOpen"></button></div>
+    <h1 id="sourceTitle"></h1><p id="sourcePlace"></p>
+    <div class="said" id="sourceNote" role="status" hidden></div>
+    <div id="sourcePage" hidden></div>
+    <div id="sourceText" hidden></div>
+  </div></section>
 
   <section id="models" hidden><div class="in">
     <h1>Models</h1><p>Choose who does the thinking. Switching starts a new conversation.</p>
@@ -390,12 +413,48 @@ $('stop').addEventListener('click', () => send('stop'));
 $('new').addEventListener('click', () => send('new'));
 $('mic').addEventListener('click', () => send('microphone'));
 
+/** Where something in an answer comes from. */
+function cite(link, name) {
+  const quote = decodeURIComponent(link.split('?')[1] || '');
+  const icon = $('fileIcon').content.firstElementChild.cloneNode(true);
+  return el('button', { class: 'cite', title: quote ? '“' + quote + '”' : 'Show this in the document', onclick: () => send('source', link) }, icon, el('span', {}, name));
+}
+let sourced = 0, talkedAt = null;
+/** Shows a document with the cited words marked. */
+function source(v) {
+  // To come back to the same place in the conversation.
+  if (!$('home').hidden) talkedAt = $('talk').scrollTop;
+  $('sourceTitle').textContent = v.title; $('sourcePlace').textContent = v.place;
+  $('sourceNote').hidden = !v.note; $('sourceNote').textContent = v.note || '';
+  $('sourceOpen').hidden = !v.there; $('sourceOpen').textContent = v.opens ? 'Open document' : 'Show in folder';
+  $('sourceOpen').onclick = () => send('sourceOpen', v.number);
+  const p = v.picture;
+  $('sourcePage').hidden = !p; $('sourceText').hidden = !!p;
+  if (p) {
+    const spot = strong => r => { const i = el('i', { class: strong ? 'strong' : '' }); ['left', 'top', 'width', 'height'].forEach((k, n) => { i.style[k] = r[n] * 100 + '%'; }); return i; };
+    $('sourcePage').style.aspectRatio = p.shape;
+    $('sourcePage').replaceChildren(el('img', { alt: 'Page ' + p.page + ' of ' + v.title, src: 'data:image/png;base64,' + p.png }), ...p.soft.map(spot(false)), ...p.strong.map(spot(true)));
+    $('sourceText').replaceChildren();
+  } else {
+    const left = there => there ? el('p', { class: 'fine' }, 'There is more in the document.') : null;
+    $('sourceText').replaceChildren(...[left(v.cut[0]), ...v.text.map(([t, m]) => m ? el('mark', { class: m > 1 ? 'strong' : '' }, t) : t), left(v.cut[1])].filter(x => x != null));
+    $('sourcePage').replaceChildren();
+  }
+  go('source');
+  const first = document.querySelector('#source .strong') || document.querySelector('#sourceText mark');
+  if (first) first.scrollIntoView({ block: 'center' }); else $('source').scrollTop = 0;
+  $('sourceBack').focus({ preventScroll: true });
+}
+function leaveSource() { go('home'); if (talkedAt != null) $('talk').scrollTop = talkedAt; }
+$('sourceBack').addEventListener('click', leaveSource);
+
 function reply(blocks) {
   return el('div', { class: 'reply' }, ...blocks.map(({ kind, spans }) => {
     const inside = spans.map(s => {
       let n = s.code && kind.is !== 'code' ? el('code', {}, s.text) : document.createTextNode(s.text);
       if (s.bold) n = el('strong', {}, n);
       if (s.italic) n = el('em', {}, n);
+      if (s.link && s.link.startsWith('source:')) return cite(s.link, s.text);
       return s.link ? el('button', { class: 'text', title: s.link, onclick: () => send('link', s.link) }, n) : n;
     });
     if (kind.is === 'rule') return el('hr');
@@ -748,12 +807,14 @@ addEventListener('keydown', e => {
     recording = null;
     return settings(state);
   }
+  if (e.key === 'Escape' && !$('source').hidden) { e.preventDefault(); return leaveSource(); }
   if (e.key === 'Escape' || (e.key === 'w' && (state && state.system === 'mac' ? e.metaKey : e.ctrlKey))) { e.preventDefault(); send('hide'); }
 }, true);
 
 let toast;
 function show(s) {
   state = s;
+  if (s.source !== sourced) { sourced = s.source; send('sourceGet'); }
   home(s); models(s); instructions(s); knowledge(s); skills(s); voice(s); safety(s); usage(s); settings(s);
   if (s.notice && s.notice.about === 'busy') {
     $('toast').textContent = s.notice.text; $('toast').hidden = false;

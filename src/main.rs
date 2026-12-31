@@ -61,6 +61,8 @@ fn main() -> anyhow::Result<()> {
         Some("mcp-bridge") => mcp::bridge(args.get(2).map(String::as_str).unwrap_or("")),
         Some("api-helper") => api::helper(args.get(2).map(String::as_str).unwrap_or("")),
         Some("pdf-text") => knowledge::read::pdf_helper(),
+        #[cfg(target_os = "macos")]
+        Some("pdf-page") => platform::pdf::helper(),
         Some("finish-update") => update::finish(&args[2..]),
         // For debugging: run one tool from a terminal, e.g. `deskpincer tool look '{}'`.
         // There is nobody to ask here, so anything that needs a yes is refused.

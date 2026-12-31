@@ -269,14 +269,19 @@ fn pdf(bytes: Vec<u8>) -> Result<String> {
     if cfg!(test) {
         return pages(&bytes);
     }
-    let mut child = agent_command(&std::env::current_exe()?).arg("pdf-text").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    Ok(String::from_utf8_lossy(&helper("pdf-text", bytes)?).into_owned())
+}
+
+/// Runs one of our own subcommands and returns what it prints. If it fails, that is nothing.
+pub fn helper(what: &str, input: Vec<u8>) -> Result<Vec<u8>> {
+    let mut child = agent_command(&std::env::current_exe()?).arg(what).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let leash = Leash::on(&child);
     let (mut to, from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    std::thread::spawn(move || to.write_all(&bytes));
+    std::thread::spawn(move || to.write_all(&input));
     let reader = std::thread::spawn(move || {
         let mut out = vec![];
         let _ = from.take(4 * MOST_CHARS as u64).read_to_end(&mut out);
-        String::from_utf8_lossy(&out).into_owned()
+        out
     });
     let end = Instant::now() + PATIENCE;
     while !reader.is_finished() && Instant::now() < end {

@@ -6,6 +6,7 @@ pub mod hooks;
 pub mod input;
 pub mod keys;
 pub mod mic;
+pub mod pdf;
 pub mod permissions;
 pub mod process;
 pub mod speaker;

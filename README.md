@@ -138,13 +138,17 @@ Longer texts use more tokens. [Low token usage](#usage-and-tokens) adds a few li
 
 ### Knowledge
 
-Under **Knowledge** in the control panel you can choose folders to ask about, such as your contracts, notes or manuals. DeskPincer indexes the documents in them, and the AI answers from those and names the document behind each point.
+Under **Knowledge** in the control panel you can choose folders to ask about, such as your contracts, notes or manuals. DeskPincer indexes the documents in them, and the AI answers from those and links each point to the place it comes from.
 
 1. Click **Add folders…** and choose one or several.
 2. Choose how to split and search the documents, then click **Index**.
 3. On the Home page, pick the folders to talk to, one or many, and ask. The control panel stays open while you do. In the small panel, `/knowledge` and a name does the same.
 
 With no folder picked, DeskPincer works on your screen as usual. With one picked it still can, if you ask for that.
+
+**Sources you can check.** Click a source in an answer, such as `lease.pdf, page 2`, and the document opens in the control panel with the cited words highlighted, and the passage around them in a lighter colour. On a Mac, a PDF shows the page as it looks. Other documents, and PDFs on Windows, show their text. **Open document** opens the file in its own app. Scripts and web pages are only shown in their folder, so that nothing in them runs.
+
+DeskPincer looks the cited words up in the document itself. If they are not there exactly, or the document has changed since, it says so. The AI can still misunderstand what it cites, so check what matters. Sources are kept until you quit DeskPincer.
 
 **It keeps up by itself.** A document that you add, change, move or delete is added, changed or deleted in the index within seconds, and what changed while DeskPincer was closed is caught up on when it starts. If you delete the folder, or move or rename it, its index is deleted and it leaves the list. A folder on a drive that is not connected keeps its index.
 
@@ -237,7 +241,7 @@ If you correct the AI while it works, Claude Code, Codex, Antigravity CLI, Ollam
 | See the conversation so far    | The arrow in the panel. Select text to copy it   | The arrow in the panel. Right-click a message to copy it |
 | Start a new conversation       | The pencil in the panel, or `/clear`             | The pencil in the panel, or `/clear`                     |
 
-Replies can have headings, lists, code and links. Only web and mail links can be clicked. If a link's text names another address, the real one is shown after it. HTML stays plain text, and pictures are not loaded.
+Replies can have headings, lists, code and links. Only web and mail links, and [sources](#knowledge) in your documents, can be clicked. If a link's text names another address, the real one is shown after it. HTML stays plain text, and pictures are not loaded.
 
 An amber edge around the screen means it has the mouse. You share one pointer, so moving the mouse can knock a click off target, but does not stop the work unless you turn on [`takeover`](#settings).
 
@@ -596,7 +600,7 @@ Contributions are welcome. The `master` branch is protected, so changes go in th
 | `speech.rs`                  | Reads replies out, with voices that users can add                                                                                                                                                                                                                                                                                                                                                                      |
 | `console.rs`, `console.html` | The control panel, and the page it shows                                                                                                                                                                                                                                                                                                                                                    |
 | `commands.rs`                | What starts with a slash, such as `/clear`                                                                                                                                                                                                                                                                                                                                                  |
-| `knowledge/`                 | Knowledge bases: reading documents, splitting them, the index, and keeping it up to date                                                                                                                                                                                                                                                                                                    |
+| `knowledge/`                 | Knowledge bases: reading documents, splitting them, the index, keeping it up to date, and showing sources                                                                                                                                                                                                                                                                                                    |
 | `skills.rs`, `skills/`       | The tasks users save for `/skill`, and the ones we recommend                                                                                                                                                                                                                                                                                                                                |
 | `talk.rs`                    | What the panel does with the microphone                                                                                                                                                                                                                                                                                                                                                     |
 | `history.rs`                 | The conversation so far                                                                                                                                                                                                                                                                                                                                                                     |

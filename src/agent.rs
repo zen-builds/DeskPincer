@@ -53,8 +53,9 @@ const LOW: &str = "\n\nThe user is saving tokens: say nothing between steps, loo
 
 /// For users with knowledge bases.
 const KNOWLEDGE: &str = "\n\nYou have a fourth tool: knowledge searches folders of the user's. When a message ends with [Knowledge: …], answer from the documents in those folders: search first, \
-again with other words if that turns up too little, and leave the screen alone unless the user asks for something there. Such an answer may be as long as it needs. Name the document, and the page if there is one, for \
-what you take from it, and say so if the documents do not answer the question instead of guessing.";
+again with other words if that turns up too little, and leave the screen alone unless the user asks for something there. Such an answer may be as long as it needs. Right after \
+each thing you take from a passage, cite it with its link as given, and in quotation marks the few words there that say it, copied exactly: [lease.pdf, page 2](source:7 \"two months of rent\"). \
+The user can click that to see them in the document. Say so if the documents do not answer the question instead of guessing.";
 
 /// Our own system prompt, which the user can replace in the control panel.
 pub fn usual_prompt() -> String {
@@ -221,6 +222,12 @@ impl Tools for Relay {
 impl Agent {
     pub fn new(ctl: Arc<Control>, settings: Arc<Mutex<Settings>>, socket: PathBuf) -> Arc<Self> {
         Arc::new(Self::with(ctl, settings, socket))
+    }
+
+    /// Shares the documents of a test.
+    #[cfg(test)]
+    pub fn knowing(knowledge: Arc<Knowledge>, ctl: Arc<Control>, settings: Arc<Mutex<Settings>>, socket: PathBuf) -> Arc<Self> {
+        Arc::new(Agent { knowledge, ..Self::with(ctl, settings, socket) })
     }
 
     fn with(ctl: Arc<Control>, settings: Arc<Mutex<Settings>>, socket: PathBuf) -> Self {
@@ -578,7 +585,7 @@ impl Agent {
                 Signal::Active if !quiet => self.ctl.busy.store(true, SeqCst),
                 Signal::Say(text) if !quiet => {
                     self.ctl.busy.store(true, SeqCst);
-                    self.ctl.emit(Event::Reply(text));
+                    self.ctl.emit(Event::Reply(self.knowledge.name_sources(&text)));
                 }
                 Signal::Active | Signal::Say(_) => {}
                 Signal::Done(_) if quiet => self.resume(state),

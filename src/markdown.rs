@@ -1,7 +1,8 @@
 //! Reads the Markdown in a reply into plain pieces that each system's panel draws itself.
 //!
 //! The text can be shaped by whatever was on the screen, so nothing in it is trusted: HTML stays
-//! visible as text, pictures are never loaded, and only web and mail links can be clicked.
+//! visible as text, pictures are never loaded, and only web and mail links can be clicked, and those to the
+//! passages of the user's documents that the AI was given.
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
@@ -38,6 +39,84 @@ pub fn safe_link(url: &str) -> Option<String> {
     let lower = url.to_lowercase();
     let known = ["https://", "http://", "mailto:"].iter().any(|s| lower.starts_with(s) && url.len() > s.len());
     (known && !url.chars().any(|c| c.is_control() || c.is_whitespace())).then(|| url.into())
+}
+
+const SOURCE: &str = "source:";
+
+/// A citation such as `[lease.pdf](source:7 "two months")`, as one address: `source:7?two%20months`.
+fn source_link(url: &str, quote: &str) -> Option<String> {
+    let number: usize = url.strip_prefix(SOURCE)?.parse().ok()?;
+    let mut link = format!("{SOURCE}{number}");
+    if !quote.trim().is_empty() {
+        link.push('?');
+        for b in quote.trim().bytes() {
+            if b.is_ascii_alphanumeric() { link.push(b as char) } else { link += &format!("%{b:02X}") }
+        }
+    }
+    Some(link)
+}
+
+/// The number of the passage that a citation leads to, and the words it cites.
+pub fn source(link: &str) -> Option<(usize, String)> {
+    let (number, quote) = link.strip_prefix(SOURCE)?.split_once('?').unwrap_or((&link[SOURCE.len()..], ""));
+    let mut bytes = vec![];
+    let mut parts = quote.split('%');
+    bytes.extend(parts.next()?.bytes());
+    for part in parts {
+        bytes.push(u8::from_str_radix(part.get(..2)?, 16).ok()?);
+        bytes.extend(part[2..].bytes());
+    }
+    Some((number.parse().ok()?, String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// Models copy words with quotation marks and line breaks in them, which would end the link too early.
+fn mend(text: &str) -> String {
+    let opening = format!("]({SOURCE}");
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find(&opening) {
+        let digits = at + opening.len();
+        let after = digits + rest[digits..].bytes().take_while(u8::is_ascii_digit).count();
+        out += &rest[..after];
+        rest = &rest[after..];
+        let block = rest.find("\n\n").unwrap_or(rest.len());
+        let marks = ['"', '”', '“', '\'', '’', '„', '«', '»'];
+        let end = marks.iter().filter_map(|m| Some(rest[..block].find(&format!("{m})"))? + m.len_utf8())).min().or_else(|| rest[..block].find(')'));
+        let Some(end) = end.filter(|_| rest.starts_with(char::is_whitespace)) else { continue };
+        let quote = rest[..end].trim().trim_matches(marks).replace('"', "'").replace(['\\', '\n'], " ");
+        out += &format!(" \"{quote}\")");
+        rest = &rest[end + 1..];
+    }
+    out + rest
+}
+
+/// Rewrites each citation. `how` gets its text, the number of its source, and the citation as it is.
+pub fn each_source(text: &str, how: impl Fn(&str, usize, &str) -> String) -> String {
+    let text = mend(text);
+    let middle = format!("]({SOURCE}");
+    let (mut out, mut from) = (String::new(), 0);
+    while let Some(at) = text[from..].find(&middle).map(|i| from + i) {
+        let begins = text[from..at].rfind('[').map(|i| from + i);
+        let digits = at + middle.len();
+        let after = digits + text[digits..].bytes().take_while(u8::is_ascii_digit).count();
+        // `mend` leaves no quotation mark inside the quote.
+        let ends = match &text[after..] {
+            rest if rest.starts_with(')') => Some(after + 1),
+            rest if rest.starts_with(" \"") => rest.find("\")").map(|i| after + i + 2),
+            _ => None,
+        };
+        match (begins, ends, text[digits..after].parse()) {
+            (Some(begins), Some(ends), Ok(number)) => {
+                out += &text[from..begins];
+                out += &how(&text[begins + 1..at], number, &text[begins..ends]);
+                from = ends;
+            }
+            _ => {
+                out += &text[from..after];
+                from = after;
+            }
+        }
+    }
+    out + &text[from..]
 }
 
 fn host(url: &str) -> Option<String> {
@@ -111,7 +190,7 @@ impl Reader {
 
 pub fn parse(text: &str) -> Vec<Block> {
     let mut r = Reader::default();
-    for event in Parser::new_ext(text, Options::empty()) {
+    for event in Parser::new_ext(&mend(text), Options::empty()) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -138,8 +217,8 @@ pub fn parse(text: &str) -> Vec<Block> {
                 }
                 Tag::Strong => r.bold += 1,
                 Tag::Emphasis => r.italic += 1,
-                Tag::Link { dest_url, .. } => {
-                    r.link = safe_link(&dest_url);
+                Tag::Link { dest_url, title, .. } => {
+                    r.link = source_link(&dest_url, &title).or_else(|| safe_link(&dest_url));
                     r.link_text.clear();
                 }
                 Tag::Image { .. } => r.add("[picture] ", false),
@@ -162,7 +241,7 @@ pub fn parse(text: &str) -> Vec<Block> {
                 TagEnd::Strong => r.bold = r.bold.saturating_sub(1),
                 TagEnd::Emphasis => r.italic = r.italic.saturating_sub(1),
                 TagEnd::Link => {
-                    if let Some(url) = r.link.take() {
+                    if let Some(url) = r.link.take().filter(|l| !l.starts_with(SOURCE)) {
                         if let Some(real) = unmasked(&r.link_text, &url) {
                             r.add(&format!(" ({real})"), false);
                         }
@@ -356,6 +435,34 @@ mod tests {
 
     fn plain(b: &Block) -> String {
         b.spans.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    #[test]
+    fn citations_can_be_rewritten() {
+        let show = |t: &str| each_source(t, |text, n, all| if n > 5 { text.into() } else { format!("<{text}|{n}|{all}>") });
+        assert_eq!(show("x [1] [a](source:1), [b](source:2 \"q (r)\")."), "x [1] <a|1|[a](source:1)>, <b|2|[b](source:2 \"q (r)\")>.");
+        assert_eq!(show("[gone](source:9 \"q\") é"), "gone é");
+        for same in ["none", "[a](source:x)", "[a](source:1", "](source:1)", "[a](https://b.c)"] {
+            assert_eq!(show(same), same);
+        }
+    }
+
+    #[test]
+    fn citations_lead_to_a_passage() {
+        let cite = |t: &str| parse(t)[0].spans.iter().find_map(|s| Some((s.text.clone(), source(s.link.as_deref()?)?)));
+        let got = |quote: &str| Some(("lease.pdf, page 2".to_string(), (7, quote.to_string())));
+        assert_eq!(cite("Two months [lease.pdf, page 2](source:7 \"two months\")."), got("two months"));
+        assert_eq!(cite("[lease.pdf, page 2](source:7)"), got(""));
+        // What models make of it.
+        assert_eq!(cite("[lease.pdf, page 2](source:7 \"the \"full\" (net) rent\") and \"more\")"), got("the 'full' (net) rent"));
+        assert_eq!(cite("[lease.pdf, page 2](source:7 “zwei Monate – 5 €”)."), got("zwei Monate – 5 €"));
+        assert_eq!(cite("[lease.pdf, page 2](source:7 \"two\nmonths\")"), got("two months"));
+        assert_eq!(cite("[lease.pdf, page 2](source:7 two months)"), got("two months"));
+        assert_eq!(parse("[a](source:1 \"x\"), [b](source:2 \"y\")")[0].spans.len(), 3);
+        for bad in ["[a](source:x)", "[a](source:)", "[a](source:-1)", "[a](file:///etc/passwd)", "[a](source:1"] {
+            assert_eq!(cite(bad), None, "{bad}");
+        }
+        assert!(safe_link("source:1").is_none() && source("source:1?%zz").is_none() && source("source:1?%é").is_none());
     }
 
     #[test]
