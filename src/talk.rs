@@ -112,7 +112,10 @@ impl Talk {
                 _ => words.clone(),
             },
             (None, Some(percent)) => format!("Downloading for voice… {percent}%"),
-            (None, None) => "What should I do?".into(),
+            (None, None) => match self.agent.knowledge.chosen_names() {
+                names if names.is_empty() => "What should I do?".into(),
+                names => crate::tree::clip(&format!("Ask {}", names.join(", ")), ROOM),
+            },
         }
     }
 }

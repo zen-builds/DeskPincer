@@ -1,7 +1,7 @@
 //! How to talk to each provider: what to start it with, what to send, and what its messages mean.
 //!
 //! Every provider is started with its own tools, plugins and servers switched off, so that it has only
-//! our three. That depends on the options of a program that changes often, and some of them ignore an
+//! ours. That depends on the options of a program that changes often, and some of them ignore an
 //! option they do not know. So we also watch: a provider that reaches for any other tool is stopped.
 
 mod acp;
@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const TOOLS: [&str; 3] = ["look", "act", "point"];
+/// The last one is only offered if the user has knowledge bases.
+pub const TOOLS: [&str; 4] = ["look", "act", "point", "knowledge"];
 
 /// How long a conversation may get before the provider sums it up. Every step reads all of it again, and
 /// some models would otherwise go on to a million tokens.

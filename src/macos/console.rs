@@ -96,19 +96,20 @@ impl Window {
     }
 }
 
-/// Asks the user for a folder. Waits for the answer.
-pub fn pick_folder(ui: &Ui) -> Option<PathBuf> {
+/// Asks the user for a folder, or several. Waits for the answer.
+pub fn pick_folders(ui: &Ui, several: bool) -> Vec<PathBuf> {
     let ask = NSOpenPanel::openPanel(ui.mtm);
     ask.setCanChooseDirectories(true);
     ask.setCanChooseFiles(false);
+    ask.setAllowsMultipleSelection(several);
     // Other programs keep their skills in hidden folders, such as .claude.
-    ask.setShowsHiddenFiles(true);
+    ask.setShowsHiddenFiles(!several);
     // Without a Dock icon, the app does not come to the front by itself.
     NSApplication::sharedApplication(ui.mtm).activate();
     if ask.runModal() != NSModalResponseOK {
-        return None;
+        return vec![];
     }
-    ask.URLs().firstObject()?.path().map(|p| PathBuf::from(p.to_string()))
+    ask.URLs().iter().filter_map(|u| u.path()).map(|p| PathBuf::from(p.to_string())).collect()
 }
 
 /// What macOS does not let us do yet, with the position to give to `open_access`.

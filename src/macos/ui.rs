@@ -1092,7 +1092,7 @@ impl Ui {
             Event::Failed(why) => eprintln!("deskpincer: a step failed: {why}"),
             Event::Idle => {
                 view.status = None;
-                if !view.reply.is_empty() && !self.panel.isVisible() {
+                if !view.reply.is_empty() && !self.panel.isVisible() && !self.console.is_visible() {
                     self.panel.orderFrontRegardless();
                 }
             }

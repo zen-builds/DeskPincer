@@ -24,6 +24,9 @@ pub struct Settings {
     /// What the user wants the AI to know or do besides, added to the end of the system prompt.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub instructions: String,
+    /// The folders the user can ask about, see `knowledge`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub knowledge: Vec<crate::knowledge::Base>,
     pub hotkey: String,
     /// Whether moving the mouse, clicking or typing stops the agent. Esc always does.
     pub takeover: bool,
@@ -94,6 +97,7 @@ impl Default for Settings {
             low_tokens: false,
             system_prompt: None,
             instructions: String::new(),
+            knowledge: vec![],
             hotkey: "ctrl+alt+Space".into(),
             takeover: false,
             auto_update: true,

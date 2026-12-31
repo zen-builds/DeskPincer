@@ -341,6 +341,30 @@ fn ollama_models(reach: &Reach) -> Result<Vec<Model>, Trouble> {
     Ok(models)
 }
 
+/// The models that turn text into numbers for its meaning.
+pub fn list_embedders(reach: &Reach) -> Vec<String> {
+    let tags = get(reach, "/api/tags").unwrap_or_default();
+    let names = tags["models"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str());
+    let can = |name: &&str| {
+        let about = send(reach, "/api/show", Some(&json!({"model": name}).to_string()), QUICK).and_then(read).unwrap_or_default();
+        about["capabilities"].as_array().is_some_and(|c| c.iter().any(|x| x == "embedding"))
+    };
+    names.filter(can).map(Into::into).collect()
+}
+
+/// The meaning of each text as numbers. Each list has length 1, so that comparing two is a mere product.
+pub fn embed(reach: &Reach, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>, Trouble> {
+    let body = json!({"model": model, "input": texts, "truncate": true, "keep_alive": KEEP});
+    let answer = read(send(reach, "/api/embed", Some(&body.to_string()), PATIENCE)?)?;
+    let list = |v: &Value| {
+        let v: Vec<f32> = v.as_array()?.iter().map(|n| n.as_f64().map(|n| n as f32)).collect::<Option<_>>()?;
+        let long = v.iter().map(|n| n * n).sum::<f32>().sqrt();
+        (long > 0.0).then(|| v.iter().map(|n| n / long).collect())
+    };
+    let all: Option<Vec<Vec<f32>>> = answer["embeddings"].as_array().and_then(|a| a.iter().map(list).collect());
+    all.filter(|a| a.len() == texts.len()).ok_or_else(|| Trouble::Refused(200, "the answer has no embeddings".into()))
+}
+
 /// None if it cannot use tools, without which it is of no use here.
 fn ollama_model(name: &str, about: &Value) -> Option<Model> {
     let can = |what: &str| about["capabilities"].as_array().is_some_and(|c| c.iter().any(|x| x == what));
