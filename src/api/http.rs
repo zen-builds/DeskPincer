@@ -292,6 +292,12 @@ pub fn list_models(reach: &Reach) -> Result<Vec<Model>, Trouble> {
             m.vision = Some(has(&v["architecture"]["input_modalities"], "image"));
             has(&v["supported_parameters"], "tools")
         })),
+        Provider::DeepSeek => Ok(list(&get(reach, "/models")?, |m, v| {
+            m.title = v["name"].as_str().unwrap_or(&m.id).into();
+            m.window = v["context_window"].as_u64();
+            m.vision = v["input_modalities"].as_array().map(|l| l.iter().any(|x| x == "image"));
+            true
+        })),
         // These list everything they have, with nothing but names to go by.
         provider => {
             let mut models = list(&get(reach, "/models")?, |m, _| {
@@ -382,6 +388,8 @@ pub fn favourite(provider: Provider, models: &[Model]) -> Option<&Model> {
         Provider::Anthropic => &["claude-sonnet"],
         Provider::OpenAi => &["terra", "sol", "gpt-5"],
         Provider::Google => &["pro-latest", "flash-latest", "flash"],
+        // The larger one cannot see pictures.
+        Provider::DeepSeek => &["deepseek-flash"],
         Provider::OpenRouter => &["anthropic/claude-sonnet"],
         _ => &[],
     };

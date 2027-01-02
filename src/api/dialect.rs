@@ -185,7 +185,16 @@ impl Request<'_> {
             }
         }
         let tools = self.tools(|n, d, p| json!({"type": "function", "function": {"name": n, "description": d, "parameters": p}}));
-        json!({"model": self.model.id, "messages": messages, "tools": tools})
+        let mut body = json!({"model": self.model.id, "messages": messages, "tools": tools});
+        if let Some(e) = self.effort.filter(|_| self.reach.provider == Provider::DeepSeek) {
+            // It has no medium: its steps are low, high, which is what it uses unless told, and max.
+            body["reasoning_effort"] = json!(match e {
+                "medium" => "high",
+                "high" => "max",
+                e => e,
+            });
+        }
+        body
     }
 }
 
@@ -267,11 +276,17 @@ pub fn read(provider: Provider, mut m: Value) -> Result<Turn, String> {
                     raw[key] = said[key].clone();
                 }
             }
+            // DeepSeek refuses to go on unless it sees all its earlier thoughts.
+            if provider == Provider::DeepSeek && !said["reasoning_content"].is_null() {
+                raw["reasoning_content"] = said["reasoning_content"].clone();
+            }
             let calls = said["tool_calls"].as_array().into_iter().flatten();
             let calls = calls.map(|c| Call { id: text(&c["id"]), name: text(&c["function"]["name"]), args: arguments(&c["function"]["arguments"]) }).collect();
             let end = match choice["finish_reason"].as_str() {
                 Some("length") => End::CutOff,
                 Some("content_filter") => End::Declined,
+                // DeepSeek says these when it is overloaded. Half a tool call is of no use.
+                Some("insufficient_system_resource" | "aborted") => return Err(format!("{} broke off its answer. Try again in a moment.", provider.name())),
                 _ => End::Normal,
             };
             let cached = number(&m["usage"]["prompt_tokens_details"]["cached_tokens"]);
@@ -367,6 +382,24 @@ mod tests {
         assert_eq!(b["messages"][3], json!({"role": "tool", "tool_call_id": "c1", "content": outcome("").text}));
         assert_eq!(b["messages"][4]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,QUJD");
         assert!(read(Provider::Custom, json!({"hello": 1})).is_err());
+    }
+
+    #[test]
+    fn deepseek_gets_its_thoughts_back() {
+        let call = json!({"id": "c1", "type": "function", "function": {"name": "look", "arguments": "{}"}});
+        let answer = |end: &str| json!({
+            "choices": [{"message": {"role": "assistant", "content": "", "reasoning_content": "Hm.", "tool_calls": [call]}, "finish_reason": end}],
+            "usage": {"prompt_tokens": 50, "prompt_tokens_details": {"cached_tokens": 30}, "completion_tokens": 4}
+        });
+        let t = read(Provider::DeepSeek, answer("tool_calls")).unwrap();
+        assert!(t.text.is_empty() && t.calls.len() == 1 && t.tokens == [20, 30, 4]);
+        let b = body(Provider::DeepSeek, Model::named("d"), t.raw);
+        assert!(b["messages"][2]["reasoning_content"] == "Hm." && b["messages"][2]["tool_calls"][0] == call && b["reasoning_effort"] == "low");
+        // Others may turn down what they do not know.
+        let t = read(Provider::Custom, answer("tool_calls")).unwrap();
+        assert!(t.raw.get("reasoning_content").is_none());
+        assert!(body(Provider::Custom, Model::named("c"), t.raw).get("reasoning_effort").is_none());
+        assert!(read(Provider::DeepSeek, answer("insufficient_system_resource")).is_err_and(|e| e.contains("broke off")));
     }
 
     #[test]

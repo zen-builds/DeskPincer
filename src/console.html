@@ -568,7 +568,7 @@ function home(s) {
 }
 
 // Models
-const LETTERS = { claude: 'C', codex: 'Cx', antigravity: 'Ag', gemini: 'G', copilot: 'Co', opencode: 'Oc', ollama: 'Ol', anthropic: 'A', openai: 'Ai', google: 'G', openrouter: 'Or', custom: '{ }' };
+const LETTERS = { claude: 'C', codex: 'Cx', antigravity: 'Ag', gemini: 'G', copilot: 'Co', opencode: 'Oc', ollama: 'Ol', anthropic: 'A', openai: 'Ai', google: 'G', deepseek: 'Ds', openrouter: 'Or', custom: '{ }' };
 const HINTS = { low: 'Quickest and cheapest', medium: 'A good balance', high: 'Slower, with fewer mistakes' };
 const rows = {};
 function build(p) {
@@ -653,7 +653,7 @@ function models(s) {
   $('findBox').hidden = s.models.length < 9;
   $('contextRow').hidden = s.provider !== 'ollama';
   // The others do not take one.
-  $('effortRow').hidden = !['claude', 'codex', 'antigravity', 'anthropic', 'openai'].includes(s.provider);
+  $('effortRow').hidden = !['claude', 'codex', 'antigravity', 'anthropic', 'openai', 'deepseek'].includes(s.provider);
   $('effortHint').textContent = s.lowTokens ? 'Always low while low token usage is on' : HINTS[s.effort] || '';
   for (const b of $('effort').children) { b.setAttribute('aria-checked', b.dataset.e === (s.lowTokens ? 'low' : s.effort)); b.disabled = s.lowTokens; }
   $('low').setAttribute('aria-checked', s.lowTokens);

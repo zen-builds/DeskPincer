@@ -105,7 +105,7 @@ Click the DeskPincer icon to open the [control panel](#control-panel), go to **M
 | You have                                                 | Do this                                                                                       |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | A Claude, ChatGPT, Gemini, Copilot or other plan         | Install its [app](#apps-you-are-signed-in-to) and sign in once. DeskPincer finds it by itself |
-| An API key from Anthropic, OpenAI, Google or OpenRouter  | Click **Set up** next to the service and [paste the key](#your-own-api-key)                   |
+| A key from Anthropic, OpenAI, Google, DeepSeek or others | Click **Set up** next to the service and [paste the key](#your-own-api-key)                   |
 | Neither, or you want everything to stay on your computer | Install [Ollama](#ollama), get a model and choose it                                          |
 
 ### 3. Try it
@@ -202,6 +202,7 @@ Choose the service in the control panel, paste the key and click Connect. DeskPi
 | Anthropic     | [platform.claude.com](https://platform.claude.com/settings/keys)                                         |
 | OpenAI        | [platform.openai.com](https://platform.openai.com/api-keys)                                              |
 | Google Gemini | [aistudio.google.com](https://aistudio.google.com/apikey)                                                |
+| DeepSeek      | [platform.deepseek.com](https://platform.deepseek.com/api_keys)                                          |
 | OpenRouter    | [openrouter.ai](https://openrouter.ai/settings/keys), for models from many makers                        |
 | Custom server | Any that works like OpenAI's Chat Completions, such as LM Studio, llama.cpp or vLLM. The key is optional |
 
@@ -362,7 +363,7 @@ These rules are a safety net, not a guarantee. They go by the names on screen, s
 
 ## What stays on your computer and what is sent
 
-DeskPincer itself runs on your computer, but the AI usually does not. To decide what to do, it has to see your screen, so **screenshots and window text go to your [provider](#providers) while it works**: to Anthropic with Claude Code, OpenAI with Codex, Google with Antigravity CLI or Gemini CLI, GitHub and the maker of the chosen model with Copilot. If you choose a model from another maker in Antigravity CLI, that maker may get them too. With OpenCode it depends on the model you choose. With an API key they go to the service the key is for, and OpenRouter passes them on to the maker or host of the model. **With Ollama on your computer they stay there**, unless you choose one of its cloud models, whose names end in `cloud`.
+DeskPincer itself runs on your computer, but the AI usually does not. To decide what to do, it has to see your screen, so **screenshots and window text go to your [provider](#providers) while it works**: to Anthropic with Claude Code, OpenAI with Codex, Google with Antigravity CLI or Gemini CLI, GitHub and the maker of the chosen model with Copilot. If you choose a model from another maker in Antigravity CLI, that maker may get them too. With OpenCode it depends on the model you choose. With an API key they go to the service the key is for. DeepSeek [stores what it receives in China](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html), and OpenRouter passes them on to the maker or host of the model. **With Ollama on your computer they stay there**, unless you choose one of its cloud models, whose names end in `cloud`.
 
 |                                                                                                                              | Where it goes                                                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -487,33 +488,33 @@ DESKPINCER_TEST_BRIDGE=$PWD/target/debug/deskpincer DESKPINCER_BENCH_ROUNDS=3 ca
 
 The [control panel](#control-panel) changes nearly all of these for you, right away. You can also edit the file yourself: every setting is optional, and you have to quit and reopen DeskPincer to apply what you wrote.
 
-| Setting          | Default            |                                                                                                                                                                |
-| ---------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`       |                    | `"claude"`, `"codex"`, `"antigravity"`, `"gemini"`, `"copilot"`, `"opencode"`, `"ollama"`, `"anthropic"`, `"openai"`, `"google"`, `"openrouter"` or `"custom"` |
-| `model`          | `"sonnet"`         | For Claude Code: `"sonnet"`, `"opus"` or `"haiku"`                                                                                                             |
-| `models`         |                    | For the others, such as `{"codex": "gpt-6-astra", "ollama": "qwen3-vl:8b"}`                                                                                    |
-| `effort`         | `"medium"`         | `"low"` is quicker, `"high"` makes fewer mistakes. Claude Code, Codex, Antigravity CLI, and Anthropic and OpenAI with an API key                               |
-| `low_tokens`     | `false`            | `true` uses [fewer tokens](#usage-and-tokens)                                                                                                                  |
-| `instructions`   |                    | [Additional instructions](#instructions) for the AI, added to the system prompt                                                                                |
-| `system_prompt`  |                    | Replaces the [system prompt](#instructions). Without it, DeskPincer uses its own                                                                               |
-| `knowledge`      |                    | Your [knowledge bases](#knowledge). DeskPincer writes this                                                                                                     |
-| `hotkey`         | `"ctrl+alt+Space"` | Opens or hides the panel                                                                                                                                       |
-| `takeover`       | `false`            | `true` stops the work whenever you move the mouse, click or type                                                                                               |
-| `auto_update`    | `true`             | `false` stops DeskPincer from [updating itself](#updates)                                                                                                      |
-| `claude_path`    |                    | Where Claude Code is, if DeskPincer cannot find it                                                                                                             |
-| `provider_paths` |                    | The same for the others, such as `{"codex": "/path/to/codex"}`                                                                                                 |
-| `addresses`      |                    | Where Ollama or a custom server is, such as `{"custom": "http://localhost:1234/v1"}`                                                                           |
-| `keys`           |                    | Which providers have a saved API key. DeskPincer writes this. The keys themselves are not in the file                                                          |
-| `ollama_context` | `32768`            | How many tokens Ollama keeps in mind                                                                                                                           |
-| `voice_model`    |                    | `"turbo"`, `"large"` or `"small"`. Choose it in the menu, which also downloads it                                                                              |
-| `voice_input`    |                    | The ID of the microphone to use. Choose it in the menu                                                                                                         |
-| `voice_hotkey`   | `"ctrl+alt+KeyV"`  | Turns the microphone on or off                                                                                                                                 |
-| `whisper_path`   |                    | Another `whisper-server` to use for voice                                                                                                                      |
-| `voice_language` | `"auto"`           | A code such as `"en"`, if it guesses your language wrong. Also a little faster                                                                                 |
-| `speaker`        |                    | The voice that reads replies out: `"kokoro"` or the name of a folder in `voices`. Choose it in the control panel, which also downloads it                      |
-| `speaker_voices` |                    | For voices that offer several, which one, such as `{"kokoro": "7"}`                                                                                            |
-| `trusted_speakers` |                    | The modules you agreed to. DeskPincer writes this                                                                                                              |
-| `headphones`     | `false`            | `true` keeps the microphone on while DeskPincer talks                                                                                                          |
+| Setting          | Default            |                                                                                                                                                                                                        |
+| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `provider`       |                    | `"claude"`, `"codex"`, `"antigravity"`, `"gemini"`, `"copilot"`, `"opencode"`, `"ollama"`, `"anthropic"`, `"openai"`, `"google"`, `"deepseek"`, `"openrouter"` or `"custom"`                           |
+| `model`          | `"sonnet"`         | For Claude Code: `"sonnet"`, `"opus"` or `"haiku"`                                                                                                                                                     |
+| `models`         |                    | For the others, such as `{"codex": "gpt-6-astra", "ollama": "qwen3-vl:8b"}`                                                                                                                            |
+| `effort`         | `"medium"`         | `"low"` is quicker, `"high"` makes fewer mistakes. Claude Code, Codex, Antigravity CLI, and Anthropic, OpenAI and DeepSeek with an API key. For DeepSeek, `"medium"` and `"high"` are its high and max |
+| `low_tokens`     | `false`            | `true` uses [fewer tokens](#usage-and-tokens)                                                                                                                                                          |
+| `instructions`   |                    | [Additional instructions](#instructions) for the AI, added to the system prompt                                                                                                                        |
+| `system_prompt`  |                    | Replaces the [system prompt](#instructions). Without it, DeskPincer uses its own                                                                                                                       |
+| `knowledge`      |                    | Your [knowledge bases](#knowledge). DeskPincer writes this                                                                                                                                             |
+| `hotkey`         | `"ctrl+alt+Space"` | Opens or hides the panel                                                                                                                                                                               |
+| `takeover`       | `false`            | `true` stops the work whenever you move the mouse, click or type                                                                                                                                       |
+| `auto_update`    | `true`             | `false` stops DeskPincer from [updating itself](#updates)                                                                                                                                              |
+| `claude_path`    |                    | Where Claude Code is, if DeskPincer cannot find it                                                                                                                                                     |
+| `provider_paths` |                    | The same for the others, such as `{"codex": "/path/to/codex"}`                                                                                                                                         |
+| `addresses`      |                    | Where Ollama or a custom server is, such as `{"custom": "http://localhost:1234/v1"}`                                                                                                                   |
+| `keys`           |                    | Which providers have a saved API key. DeskPincer writes this. The keys themselves are not in the file                                                                                                  |
+| `ollama_context` | `32768`            | How many tokens Ollama keeps in mind                                                                                                                                                                   |
+| `voice_model`    |                    | `"turbo"`, `"large"` or `"small"`. Choose it in the menu, which also downloads it                                                                                                                      |
+| `voice_input`    |                    | The ID of the microphone to use. Choose it in the menu                                                                                                                                                 |
+| `voice_hotkey`   | `"ctrl+alt+KeyV"`  | Turns the microphone on or off                                                                                                                                                                         |
+| `whisper_path`   |                    | Another `whisper-server` to use for voice                                                                                                                                                              |
+| `voice_language` | `"auto"`           | A code such as `"en"`, if it guesses your language wrong. Also a little faster                                                                                                                         |
+| `speaker`        |                    | The voice that reads replies out: `"kokoro"` or the name of a folder in `voices`. Choose it in the control panel, which also downloads it                                                              |
+| `speaker_voices` |                    | For voices that offer several, which one, such as `{"kokoro": "7"}`                                                                                                                                    |
+| `trusted_speakers` |                    | The modules you agreed to. DeskPincer writes this                                                                                                                                                      |
+| `headphones`     | `false`            | `true` keeps the microphone on while DeskPincer talks                                                                                                                                                  |
 
 If the file has a mistake in it, DeskPincer says so, uses the defaults and keeps a copy in `settings.broken.json`.
 

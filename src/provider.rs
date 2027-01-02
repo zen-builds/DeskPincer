@@ -25,6 +25,7 @@ pub enum Provider {
     Anthropic,
     OpenAi,
     Google,
+    DeepSeek,
     OpenRouter,
     Custom,
 }
@@ -33,7 +34,7 @@ use Provider::*;
 
 /// In the order of the menu, which is also the order of preference until the user picks one.
 /// Antigravity comes before Gemini CLI, which no longer takes the personal Google accounts that most people have.
-pub const ALL: [Provider; 12] = [Claude, Codex, Antigravity, Gemini, Copilot, OpenCode, Ollama, Anthropic, OpenAi, Google, OpenRouter, Custom];
+pub const ALL: [Provider; 13] = [Claude, Codex, Antigravity, Gemini, Copilot, OpenCode, Ollama, Anthropic, OpenAi, Google, DeepSeek, OpenRouter, Custom];
 const PROGRAMS: [Provider; 6] = [Claude, Codex, Antigravity, Gemini, Copilot, OpenCode];
 
 impl Provider {
@@ -50,6 +51,7 @@ impl Provider {
             Anthropic => "anthropic",
             OpenAi => "openai",
             Google => "google",
+            DeepSeek => "deepseek",
             OpenRouter => "openrouter",
             Custom => "custom",
         }
@@ -75,6 +77,7 @@ impl Provider {
             Anthropic => "Anthropic API",
             OpenAi => "OpenAI API",
             Google => "Google Gemini API",
+            DeepSeek => "DeepSeek API",
             OpenRouter => "OpenRouter",
             Custom => "Custom server",
         }
@@ -106,7 +109,7 @@ impl Provider {
 
     /// Whether it is of no use without a key. The others in `is_api` can have one.
     pub fn needs_key(self) -> bool {
-        matches!(self, Anthropic | OpenAi | Google | OpenRouter)
+        matches!(self, Anthropic | OpenAi | Google | DeepSeek | OpenRouter)
     }
 
     /// Whether the user can say where it is.
@@ -122,6 +125,7 @@ impl Provider {
             Anthropic => "https://api.anthropic.com/v1",
             OpenAi => "https://api.openai.com/v1",
             Google => "https://generativelanguage.googleapis.com/v1beta/openai",
+            DeepSeek => "https://api.deepseek.com",
             OpenRouter => "https://openrouter.ai/api/v1",
             _ => "",
         }
@@ -144,6 +148,7 @@ impl Provider {
             Anthropic => "platform.claude.com/settings/keys",
             OpenAi => "platform.openai.com/api-keys",
             Google => "aistudio.google.com/apikey",
+            DeepSeek => "platform.deepseek.com/api_keys",
             OpenRouter => "openrouter.ai/settings/keys",
             Custom => "",
             Claude => "claude.com/claude-code",

@@ -494,6 +494,22 @@ mod tests {
     }
 
     #[test]
+    fn deepseek_says_which_models_can_see() {
+        let list = json!({"object": "list", "data": [
+            {"id": "deepseek-v4-pro", "name": "DeepSeek-V4-Pro", "context_window": 1048576, "input_modalities": ["text"]},
+            {"id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash", "context_window": 1048576, "input_modalities": ["text", "image"]},
+            {"id": "deepseek-new"},
+        ]});
+        let (address, asked) = server(vec![(200, list.to_string(), 0)]);
+        let (r, _) = runner(Provider::DeepSeek, address);
+        let models = list_models(&r.reach).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(asked.lock().unwrap()[0].0.contains("Bearer sk-secret"));
+        assert_eq!(models.iter().map(|m| m.vision).collect::<Vec<_>>(), [Some(false), Some(true), None]);
+        assert_eq!(models[1].window, Some(1_048_576));
+        assert_eq!(pick(Provider::DeepSeek, &models, None).0.unwrap().title, "DeepSeek-V4.1-Flash");
+    }
+
+    #[test]
     fn a_stop_does_not_wait_for_the_model_and_a_bad_key_ends_it() {
         let (address, _) = server(vec![(200, ollama(json!({"role": "assistant", "content": "late"})), 3000)]);
         let (mut r, said) = runner(Provider::Ollama, address);
